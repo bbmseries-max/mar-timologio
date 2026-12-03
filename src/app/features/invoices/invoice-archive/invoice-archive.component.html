@@ -30,7 +30,7 @@
           {{ filteredInvoices().length }} εγγραφές
         </span>
       </div>
-      <p class="text-xs text-slate-500 mt-1">Ιστορικό εκδόσεων myDATA, επανεκτυπώσεις (A4/80mm) και κατάσταση διαβίβασης</p>
+      <p class="text-xs text-slate-500 mt-1">Ιστορικό εκδόσεων myDATA &amp; ΥΠΑΗΕΣ, επανεκτυπώσεις (A4/80mm) και κατάσταση διαβίβασης</p>
     </div>
 
     <div class="flex items-center gap-2.5">
@@ -95,7 +95,7 @@
           type="text"
           [ngModel]="searchQuery()"
           (ngModelChange)="searchQuery.set($event)"
-          placeholder="Αναζήτηση με Α.Φ.Μ., Επωνυμία ή Σειρά/Αριθμό..."
+          placeholder="Αναζήτηση με Α.Φ.Μ., Επωνυμία, Σειρά/Αριθμό ή MARK..."
           class="w-full pl-8 pr-3 py-2 border border-slate-200 rounded-lg text-xs bg-slate-50/50 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition font-medium"
         />
         <span class="absolute left-2.5 top-2.5 text-slate-400">🔍</span>
@@ -111,16 +111,19 @@
         <option value="1.1">1.1 - Τιμολόγιο Πώλησης</option>
         <option value="1.2">1.2 - Ενδοκοινοτική Παράδοση</option>
         <option value="2.1">2.1 - Παροχή Υπηρεσιών</option>
+        <option value="5.1">5.1 - Πιστωτικό Τιμολόγιο (Συσχ.)</option>
+        <option value="5.2">5.2 - Πιστωτικό Τιμολόγιο (Μη Συσχ.)</option>
         <option value="11.1">11.1 - Απόδειξη Λιανικής (ΑΛΠ)</option>
         <option value="11.2">11.2 - Απόδειξη Παροχής (ΑΠΥ)</option>
-        <option value="9.1">9.1 - Δελτίο Αποστολής (Συγκεκριμένος Πελάτης)</option>
-        <option value="9.2">9.2 - Συγκεντρωτικό Δελτίο Διακίνησης</option>
-        <option value="9.3">9.3 - Δελτίο Αποστολής (Συνοδευτικό)</option>
+        <option value="11.4">11.4 - Πιστωτικό Στοιχείο Λιανικής</option>
+        <option value="9.3">9.3 - Δελτίο Αποστολής</option>
+        <option value="10.1">10.1 - Δελτίο Ποσοτικής Παραλαβής (Συσχ.)</option>
+        <option value="10.2">10.2 - Δελτίο Ποσοτικής Παραλαβής</option>
       </select>
     </div>
 
     <!-- Status Filter Tabs -->
-    <div class="flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs">
+    <div class="flex flex-wrap bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs">
       <button
         type="button"
         (click)="selectedStatus.set('ALL')"
@@ -142,6 +145,17 @@
         class="px-2.5 py-1.5 rounded-md font-semibold transition cursor-pointer"
       >
         myDATA (Επιτυχή)
+      </button>
+      <button
+        type="button"
+        (click)="selectedStatus.set('CANCELLED')"
+        [class.bg-white]="selectedStatus() === 'CANCELLED'"
+        [class.text-rose-700]="selectedStatus() === 'CANCELLED'"
+        [class.shadow-2xs]="selectedStatus() === 'CANCELLED'"
+        [class.text-slate-500]="selectedStatus() !== 'CANCELLED'"
+        class="px-2.5 py-1.5 rounded-md font-semibold transition cursor-pointer"
+      >
+        Ακυρωμένα
       </button>
       <button
         type="button"
@@ -218,84 +232,109 @@
                 </td>
 
                 <td class="py-3 px-4">
-                  <div class="font-bold text-slate-900 max-w-[200px] truncate">
-                    {{ inv.customerName || '—' }}
-                  </div>
-                  <span class="font-mono text-[10px] text-slate-500">
-                    ΑΦΜ: {{ inv.customerAfm || '—' }}
-                  </span>
+                  @if (['11.1', '11.2', '11.4'].includes(inv.invoiceType)) {
+                    <div class="font-bold text-slate-900 max-w-[200px] truncate">
+                      Πελάτης Λιανικής
+                    </div>
+                    <span class="font-mono text-[10px] text-slate-500">
+                      ΑΦΜ: —
+                    </span>
+                  } @else {
+                    <div class="font-bold text-slate-900 max-w-[200px] truncate">
+                      {{ inv.customerName || '—' }}
+                    </div>
+                    <span class="font-mono text-[10px] text-slate-500">
+                      ΑΦΜ: {{ inv.customerAfm || '—' }}
+                    </span>
+                  }
                 </td>
 
                 <td class="py-3 px-4 text-right font-mono text-slate-700">
-                  {{ inv.totalNet | number: '1.2-2' }} €
+                  {{ (['9.1', '9.2', '9.3', '10.1', '10.2'].includes(inv.invoiceType) ? 0 : inv.totalNet) | number: '1.2-2' }} €
                 </td>
                 <td class="py-3 px-4 text-right font-mono text-slate-500">
-                  {{ inv.totalVat | number: '1.2-2' }} €
+                  {{ (['9.1', '9.2', '9.3', '10.1', '10.2'].includes(inv.invoiceType) ? 0 : inv.totalVat) | number: '1.2-2' }} €
                 </td>
-                <td class="py-3 px-4 text-right font-mono font-bold text-slate-900 text-sm">
-                  {{ inv.totalGross | number: '1.2-2' }} €
+                <td
+                  class="py-3 px-4 text-right font-mono font-bold text-sm"
+                  [class.text-slate-400]="isInvoiceCancelled(inv)"
+                  [class.line-through]="isInvoiceCancelled(inv)"
+                  [class.text-slate-900]="!isInvoiceCancelled(inv)"
+                >
+                  {{ (['9.1', '9.2', '9.3', '10.1', '10.2'].includes(inv.invoiceType) ? 0 : inv.totalGross) | number: '1.2-2' }} €
                 </td>
 
                 <td class="py-3 px-4 text-center">
-  @if (isInvoiceCancelled(inv)) {
-    <div class="inline-flex flex-col items-center">
-      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
-        ✕ ΑΚΥΡΩΜΕΝΟ
-      </span>
-      @if (inv.mark) {
-        <span class="text-[9px] font-mono text-slate-400 mt-0.5">
-          ΜΑΡΚ: {{ inv.mark }}
-        </span>
-      }
-    </div>
-  } @else if (inv.transmissionStatus === 'TRANSMITTED' && inv.mark) {
-    <div class="inline-flex flex-col items-center">
-      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-        ✓ MARK: {{ inv.mark }}
-      </span>
-      @if (inv.qrUrl) {
-        <a
-          [href]="inv.qrUrl"
-          target="_blank"
-          class="text-[9px] text-indigo-600 hover:underline mt-0.5 font-medium"
-        >
-          Επαλήθευση ΑΑΔΕ ↗
-        </a>
-      }
-    </div>
-  } @else if (inv.transmissionStatus === 'FAILED') {
-    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
-      ✕ Αποτυχία
-    </span>
-  } @else {
-    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-      ⏳ Πρόχειρο
-    </span>
-  }
-</td>
+                  @if (isInvoiceCancelled(inv)) {
+                    <div class="inline-flex flex-col items-center">
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                        ✕ ΑΚΥΡΩΜΕΝΟ
+                      </span>
+                      @if (inv.cancellationMark) {
+                        <span class="text-[9px] font-mono text-rose-600 mt-0.5 font-semibold">
+                          C-MARK: {{ inv.cancellationMark }}
+                        </span>
+                      } @else if (inv.mark) {
+                        <span class="text-[9px] font-mono text-slate-400 mt-0.5">
+                          ΜΑΡΚ: {{ inv.mark }}
+                        </span>
+                      }
+                    </div>
+                  } @else if (inv.transmissionStatus === 'TRANSMITTED' && inv.mark) {
+                    <div class="inline-flex flex-col items-center">
+                      <div class="inline-flex items-center gap-1">
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                          ✓ MARK: {{ inv.mark }}
+                        </span>
+                        @if ($any(inv).providerSignature) {
+                          <span class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            ΥΠΑΗΕΣ
+                          </span>
+                        }
+                      </div>
+                      @if (inv.qrUrl) {
+                        <a
+                          [href]="inv.qrUrl"
+                          target="_blank"
+                          class="text-[9px] text-indigo-600 hover:underline mt-0.5 font-medium"
+                        >
+                          Επαλήθευση ΑΑΔΕ ↗
+                        </a>
+                      }
+                    </div>
+                  } @else if (inv.transmissionStatus === 'FAILED') {
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                      ✕ Αποτυχία
+                    </span>
+                  } @else {
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                      ⏳ Πρόχειρο
+                    </span>
+                  }
+                </td>
 
                 <td class="py-3 px-4 text-center">
                   <div class="flex items-center justify-center gap-1.5">
                     @if (inv.transmissionStatus !== 'TRANSMITTED' && !isInvoiceCancelled(inv)) {
-  <button
-    type="button"
-    (click)="editDraft(inv)"
-    title="Επεξεργασία Προχείρου"
-    class="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold rounded-lg text-xs transition cursor-pointer flex items-center gap-1"
-  >
-    <span>✏️</span>
-    <span>Επεξεργασία</span>
-  </button>
+                      <button
+                        type="button"
+                        (click)="editDraft(inv)"
+                        title="Επεξεργασία Προχείρου"
+                        class="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold rounded-lg text-xs transition cursor-pointer flex items-center gap-1"
+                      >
+                        <span>✏️</span>
+                        <span>Επεξεργασία</span>
+                      </button>
 
-  <button
-    type="button"
-    (click)="deleteDraft(inv)"
-    title="Διαγραφή Προχείρου"
-    class="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
-  >
-    <span>🗑️</span>
-  </button>
-}
+                      <button
+                        type="button"
+                        (click)="deleteDraft(inv)"
+                        title="Διαγραφή Προχείρου"
+                        class="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                      >
+                        <span>🗑️</span>
+                      </button>
+                    }
 
                     <button
                       type="button"
@@ -306,18 +345,19 @@
                       <span>🖨️</span>
                       <span>Εκτύπωση</span>
                     </button>
+
                     @if (inv.transmissionStatus === 'TRANSMITTED' && inv.mark && !isInvoiceCancelled(inv)) {
-  <button
-    type="button"
-    (click)="confirmAndCancelInvoice(inv)"
-    [disabled]="isRetrying(inv.id)"
-    title="Ακύρωση Παραστατικού στην ΑΑΔΕ"
-    class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold rounded-lg text-xs transition cursor-pointer flex items-center gap-1 disabled:opacity-50"
-  >
-    <span>✕</span>
-    <span>Ακύρωση</span>
-  </button>
-}
+                      <button
+                        type="button"
+                        (click)="confirmAndCancelInvoice(inv)"
+                        [disabled]="isRetrying(inv.id)"
+                        title="Ακύρωση Παραστατικού στην ΑΑΔΕ"
+                        class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold rounded-lg text-xs transition cursor-pointer flex items-center gap-1 disabled:opacity-50"
+                      >
+                        <span>✕</span>
+                        <span>Ακύρωση</span>
+                      </button>
+                    }
                   </div>
                 </td>
               </tr>

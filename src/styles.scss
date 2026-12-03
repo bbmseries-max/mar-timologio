@@ -17,6 +17,35 @@
   display: none;
 }
 
+@media print {
+  html,
+  body {
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
+  /* Hide the entire Angular app shell (prevents duplicate page 1 from app-root) */
+  body > *:not(#maranth-print-portal) {
+    display: none !important;
+  }
+
+  /* Show ONLY the dedicated print portal */
+  #maranth-print-portal {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+}
+
 @media screen {
   /* Clean, crisp inputs and selects against light cards */
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),

@@ -2,8 +2,7 @@
 
 import { FiscalEnvironment, SubscriptionTier, SubscriptionStatus } from './tenant.models';
 
-export type FiscalTransmissionMode = 'DIRECT_AADE' | 'PROVIDER';
-export type ProviderType = 'IMPACT' | 'SOFTONE' | 'EPSILON' | 'OTHER';
+export type FiscalTransmissionMode = 'DIRECT_AADE' | 'PROVIDER_YPAHES';export type ProviderType = 'IMPACT' | 'SOFTONE' | 'EPSILON' | 'OTHER';
 
 export interface LocalInvoiceRecord {
   id: string; // UUID primary key
@@ -41,6 +40,13 @@ export interface LocalInvoiceRecord {
 export interface TenantSettingsRecord {
   tenantId: string;
   id?: string;
+  fiscalMode?: FiscalTransmissionMode;
+  transmissionChannel?: 'DIRECT_MYDATA' | 'PROVIDER_YPAHES';
+  providerVendor?: 'OXYGEN' | 'IMPACT' | 'EPSILON' | 'SOFTONE' | 'CUSTOM';
+  providerApiKey?: string;
+  providerApiSecret?: string;
+  providerEndpointUrl?: string;
+  keepEuDirectMyData?: boolean;
 
   // Company Tax & Business Details
   afm: string;
@@ -58,10 +64,6 @@ export interface TenantSettingsRecord {
   defaultSeries: string;
   defaultVehiclePlate?: string;
   bankIban?: string;
-
-  // Fiscal Transmission Mode
-  fiscalMode: FiscalTransmissionMode; // 'DIRECT_AADE' | 'PROVIDER'
-
   // Direct myDATA REST API Credentials & Environment
   aadeUserId?: string;
   aadeSubscriptionKey?: string;
@@ -70,7 +72,6 @@ export interface TenantSettingsRecord {
 
   // Certified Provider (ΥΠΑΗΕΣ) Credentials
   providerName?: ProviderType;
-  providerApiKey?: string;
   providerClientId?: string;
   providerCustomUrl?: string;
 

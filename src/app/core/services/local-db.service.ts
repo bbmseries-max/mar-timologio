@@ -220,7 +220,13 @@ export class LocalDbService extends Dexie {
   ): Promise<string> {
     const existing = await this.getSettingsForTenant(tenantId);
 
-    const resolvedFiscalEnv =
+    const resolvedChannel =
+      settings?.transmissionChannel ??
+      (settings?.fiscalMode === 'PROVIDER_YPAHES' ? 'PROVIDER_YPAHES' : undefined) ??
+      existing?.transmissionChannel ??
+      (existing?.fiscalMode === 'PROVIDER_YPAHES' ? 'PROVIDER_YPAHES' : 'DIRECT_MYDATA');
+
+     const resolvedFiscalEnv =
       settings.fiscalEnvironment ??
       (settings.isProduction !== undefined
         ? settings.isProduction
@@ -246,7 +252,8 @@ export class LocalDbService extends Dexie {
       id: tenantId,
       fiscalEnvironment: resolvedFiscalEnv,
       isProduction: resolvedFiscalEnv === 'production',
-      fiscalMode: settings?.fiscalMode ?? existing?.fiscalMode ?? 'DIRECT_AADE',
+      transmissionChannel: resolvedChannel,
+      fiscalMode: resolvedChannel === 'PROVIDER_YPAHES' ? 'PROVIDER_YPAHES' : 'DIRECT_AADE',
       updatedAt: new Date().toISOString(),
     };
 

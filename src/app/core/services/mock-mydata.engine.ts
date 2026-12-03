@@ -23,6 +23,10 @@ export interface MockCancelResponse {
 
 @Injectable({ providedIn: 'root' })
 export class MockMydataEngine {
+  public isSimulatedMark(mark?: string | null): boolean {
+    const clean = String(mark || '').trim();
+    return clean.startsWith('999') || clean.startsWith('PRV-MOCK-');
+  }
   /**
    * Generates a pseudo MARK matching AADE 15-digit structure with '999' prefix
    * Formats QR URL strictly according to AADE TimologioQR schema.
@@ -66,7 +70,11 @@ export class MockMydataEngine {
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
 
-    const cancellationMark = '9998' + Math.floor(10000000000 + Math.random() * 90000000000).toString();
+    const clean = String(mark || '').trim();
+    const cancellationMark = clean.startsWith('PRV-MOCK-')
+      ? `PRV-CANCEL-${Date.now()}`
+      : '9998' + Math.floor(10000000000 + Math.random() * 90000000000).toString();
+
     return {
       success: true,
       statusCode: 'Success',

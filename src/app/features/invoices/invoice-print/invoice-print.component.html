@@ -58,397 +58,400 @@
 </div>
 
 @switch (activeMode()) {
-  
-@case ('a4') {
-  <div #printContainer class="print-sheet bg-white text-slate-800 font-sans text-xs p-8 max-w-[210mm] mx-auto border border-slate-200">
-  <div id="printable-invoice-container" class="print-sheet bg-white text-slate-850 font-sans text-xs p-8 max-w-[210mm] mx-auto border border-slate-200 shadow-sm">
-  <div class="print-sheet relative bg-white text-slate-800 font-sans text-xs leading-normal min-h-[calc(297mm-20mm)] max-w-[210mm] mx-auto flex flex-col justify-between p-8 border border-slate-200 shadow-md">
-    
-    @if (invoice().status === 'CANCELLED' || invoice().isCancelled) {
-      <div class="absolute inset-0 flex items-center justify-center pointer-events-none z-50 overflow-hidden">
-        <div class="border-8 border-red-600/40 text-red-600/40 font-black text-6xl tracking-widest uppercase px-12 py-4 -rotate-12 select-none">
-          ΠΙΣΤΩΤΙΚΟ / ΑΚΥΡΩΤΙΚΟ
-        </div>
-      </div>
-    }
 
-    <!-- Top Section: Header, Customer, Table -->
-    <div class="space-y-4">
-      
-      <!-- Issuer & Document Type Header -->
-      <div class="flex justify-between items-start gap-4 pb-4 border-b-2 border-slate-900">
-        <!-- Left: Logo on the Left + Company Info Stacked on the Right -->
-        <div class="flex items-center gap-3">
-          @if (invoice().issuer?.logoUrl) {
-            <img
-              [src]="invoice().issuer.logoUrl"
-              alt="Λογότυπο Επιχείρησης"
-              class="h-12 w-auto max-w-[110px] object-contain shrink-0"
-            />
-          }
-          <div class="space-y-0.5">
-            <h1 class="text-base font-black text-slate-900 uppercase tracking-tight leading-tight">
-              {{ invoice().issuer.tradeName || invoice().issuer.legalName || 'ΕΠΙΧΕΙΡΗΣΗ' }}
-            </h1>
-            @if (invoice().issuer.activity) {
-              <p class="text-[10px] font-semibold text-slate-600">{{ invoice().issuer.activity }}</p>
-            }
-            <p class="text-[10px] text-slate-700 font-mono">
-              Α.Φ.Μ.: {{ invoice().issuer.afm || '—' }} | Δ.Ο.Υ.: {{ invoice().issuer.doy || '—' }}
-            </p>
-            @if (invoice().issuer.address; as addr) {
-              <p class="text-[10px] text-slate-600">{{ addr.street }} {{ addr.number }}, {{ addr.postalCode }} {{ addr.city }}</p>
-            }
-            @if (invoice().issuer.phone || invoice().issuer.email || invoice().issuer.website) {
-              <p class="text-[9.5px] text-slate-600">
-                @if (invoice().issuer.phone) { <span>Τηλ: {{ invoice().issuer.phone }}</span> }
-                @if (invoice().issuer.phone && invoice().issuer.email) { <span> | </span> }
-                @if (invoice().issuer.email) { <span>{{ invoice().issuer.email }}</span> }
-                @if ((invoice().issuer.phone || invoice().issuer.email) && invoice().issuer.website) { <span> | </span> }
-                @if (invoice().issuer.website) { <span>{{ invoice().issuer.website }}</span> }
-              </p>
-            }
+  @case ('a4') {
+    <div
+      #printContainer
+      class="print-sheet relative bg-white text-slate-800 font-sans text-xs leading-normal min-h-[275mm] w-full max-w-[210mm] mx-auto flex flex-col justify-between p-6 border border-slate-200 shadow-md"
+    >
+      @if (invoice().status === 'CANCELLED' || invoice().isCancelled) {
+        <div class="absolute inset-0 flex items-center justify-center pointer-events-none z-50 overflow-hidden">
+          <div class="border-8 border-red-600/40 text-red-600/40 font-black text-6xl tracking-widest uppercase px-12 py-4 -rotate-12 select-none">
+            ΠΙΣΤΩΤΙΚΟ / ΑΚΥΡΩΤΙΚΟ
           </div>
-        </div>
-
-        <!-- Right: Document Type & Series Box -->
-        <div class="text-right bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 shrink-0">
-          <div class="text-[9.5px] font-bold uppercase tracking-wider text-slate-500">Είδος Παραστατικού</div>
-          <div class="text-xs font-black text-slate-900 uppercase mt-0.5">{{ getDocTitle(invoice().invoiceType) }}</div>
-          <div class="mt-1.5 pt-1.5 border-t border-slate-200 text-[10px] font-mono text-slate-700 space-y-0.5">
-            <div>Σειρά: <strong>{{ invoice().series }}</strong> | Αριθμός: <strong>{{ invoice().documentNumber }}</strong></div>
-            <div>Ημερομηνία: <strong>{{ invoice().issueDate }}</strong></div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Recipient / Customer Box -->
-      <div class="bg-slate-50/70 border border-slate-200 rounded-lg p-3.5 grid grid-cols-2 gap-4 text-[10.5px]">
-        <div class="space-y-0.5">
-          <div class="text-[9.5px] font-bold uppercase tracking-wider text-slate-500">Στοιχεία Λήπτη</div>
-          <div class="font-black text-slate-900 text-xs">{{ invoice().customer.legalName || 'ΙΔΙΩΤΗΣ / ΠΕΛΑΤΗΣ' }}</div>
-          @if (invoice().customer.address; as cAddr) {
-            @if (cAddr.street || cAddr.city) {
-              <div class="text-slate-600">{{ cAddr.street }} {{ cAddr.number }} {{ cAddr.postalCode }} {{ cAddr.city }}</div>
-            }
-          }
-        </div>
-        <div class="space-y-0.5 font-mono text-slate-700 sm:text-right">
-          <div>Α.Φ.Μ.: <strong>{{ invoice().customer.afm || '—' }}</strong></div>
-          @if (invoice().customer.doy) {
-            <div>Δ.Ο.Υ.: <strong>{{ invoice().customer.doy }}</strong></div>
-          }
-        </div>
-      </div>
-
-      <!-- Optional Movement Details (9.1, 9.2, 9.3, 1.2) -->
-      @if (invoice().movement; as mov) {
-        <div class="bg-amber-50/60 border border-amber-200 rounded-lg p-2.5 text-[10px] grid grid-cols-2 sm:grid-cols-3 gap-2">
-          @if (mov.vehicleNumber) {
-            <div><span class="font-bold text-slate-700">Όχημα:</span> <span class="font-mono font-bold">{{ mov.vehicleNumber }}</span></div>
-          }
-          @if (mov.dispatchDateTime) {
-            <div><span class="font-bold text-slate-700">Έναρξη:</span> <span class="font-mono">{{ mov.dispatchDateTime }}</span></div>
-          }
-          @if (mov.addressFrom?.city || mov.addressFrom?.street) {
-            <div><span class="font-bold text-slate-700">Φόρτωση:</span> {{ mov.addressFrom?.street }} {{ mov.addressFrom?.number }}, {{ mov.addressFrom?.city }}</div>
-          }
-          @if (mov.addressTo?.city || mov.addressTo?.street) {
-            <div class="sm:col-span-2"><span class="font-bold text-slate-700">Προορισμός:</span> {{ mov.addressTo?.street }} {{ mov.addressTo?.number }}, {{ mov.addressTo?.postalCode }} {{ mov.addressTo?.city }}</div>
-          }
         </div>
       }
 
-      <!-- Line Items Table -->
-      <table class="w-full border-collapse text-[10.5px]">
-        <thead>
-          <tr class="bg-slate-900 text-white text-[9.5px] uppercase tracking-wider">
-            <th class="py-2 px-1.5 text-left w-7 whitespace-nowrap">#</th>
-            <th class="py-2 px-1.5 text-left whitespace-nowrap">Περιγραφή</th>
-            <th class="py-2 px-1.5 text-right w-20 whitespace-nowrap">Ποσ.</th>
-            @if (!isDispatch()) {
-              <th class="py-2 px-1.5 text-right w-22 whitespace-nowrap">Τιμή Μον.</th>
-              <th class="py-2 px-1.5 text-right w-15 whitespace-nowrap">Έκπτ. %</th>
-              <th class="py-2 px-1.5 text-right w-20 whitespace-nowrap">Καθαρή</th>
-              <th class="py-2 px-1.5 text-right w-15 whitespace-nowrap">ΦΠΑ %</th>
-              <th class="py-2 px-1.5 text-right w-22 whitespace-nowrap">Σύνολο</th>
-            } @else {
-              <th class="py-2 px-1.5 text-right w-16 whitespace-nowrap">ΦΠΑ %</th>
+      <!-- Top Section: Header, Customer, Table -->
+      <div class="space-y-4">
+        
+        <!-- Issuer & Document Type Header -->
+        <div class="flex justify-between items-start gap-4 pb-4 border-b-2 border-slate-900">
+          <div class="flex items-center gap-3">
+            @if (invoice().issuer?.logoUrl) {
+              <img
+                [src]="invoice().issuer.logoUrl"
+                alt="Λογότυπο Επιχείρησης"
+                class="h-12 w-auto max-w-[110px] object-contain shrink-0"
+              />
             }
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-slate-200 border-b border-slate-300">
-          @for (line of invoice().lines; track line.lineNumber || $index) {
-            <tr>
-              <td class="py-1.5 px-2 font-mono text-slate-500">{{ $index + 1 }}</td>
-              <td class="py-1.5 px-2 font-semibold text-slate-900">{{ line.description }}</td>
-              <td class="py-1.5 px-2 text-right font-mono">
-                {{ line.quantity }} {{ getUnitLabel(line.measurementUnit || line.unitMeasurement, invoice().invoiceType) }}
-              </td>
+            <div class="space-y-0.5">
+              <h1 class="text-base font-black text-slate-900 uppercase tracking-tight leading-tight">
+                {{ invoice().issuer.tradeName || invoice().issuer.legalName || 'ΕΠΙΧΕΙΡΗΣΗ' }}
+              </h1>
+              @if (invoice().issuer.activity) {
+                <p class="text-[10px] font-semibold text-slate-600">{{ invoice().issuer.activity }}</p>
+              }
+              <p class="text-[10px] text-slate-700 font-mono">
+                Α.Φ.Μ.: {{ invoice().issuer.afm || '—' }} | Δ.Ο.Υ.: {{ invoice().issuer.doy || '—' }}
+              </p>
+              @if (invoice().issuer.address; as addr) {
+                <p class="text-[10px] text-slate-600">{{ addr.street }} {{ addr.number }}, {{ addr.postalCode }} {{ addr.city }}</p>
+              }
+              @if (invoice().issuer.phone || invoice().issuer.email || invoice().issuer.website) {
+                <p class="text-[9.5px] text-slate-600">
+                  @if (invoice().issuer.phone) { <span>Τηλ: {{ invoice().issuer.phone }}</span> }
+                  @if (invoice().issuer.phone && invoice().issuer.email) { <span> | </span> }
+                  @if (invoice().issuer.email) { <span>{{ invoice().issuer.email }}</span> }
+                  @if ((invoice().issuer.phone || invoice().issuer.email) && invoice().issuer.website) { <span> | </span> }
+                  @if (invoice().issuer.website) { <span>{{ invoice().issuer.website }}</span> }
+                </p>
+              }
+            </div>
+          </div>
+
+          <!-- Right: Document Type & Series Box -->
+          <div class="text-right bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 shrink-0">
+            <div class="text-[9.5px] font-bold uppercase tracking-wider text-slate-500">Είδος Παραστατικού</div>
+            <div class="text-xs font-black text-slate-900 uppercase mt-0.5">{{ getDocTitle(invoice().invoiceType) }}</div>
+            <div class="mt-1.5 pt-1.5 border-t border-slate-200 text-[10px] font-mono text-slate-700 space-y-0.5">
+              <div>Σειρά: <strong>{{ invoice().series }}</strong> | Αριθμός: <strong>{{ invoice().documentNumber }}</strong></div>
+              <div>Ημερομηνία: <strong>{{ invoice().issueDate }}</strong></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Recipient / Customer Box -->
+        <div class="bg-slate-50/70 border border-slate-200 rounded-lg p-3.5 grid grid-cols-2 gap-4 text-[10.5px]">
+          <div class="space-y-0.5">
+            <div class="text-[9.5px] font-bold uppercase tracking-wider text-slate-500">Στοιχεία Λήπτη</div>
+            <div class="font-black text-slate-900 text-xs">
+              {{ isRetailDoc(invoice().invoiceType) ? 'ΠΕΛΑΤΗΣ ΛΙΑΝΙΚΗΣ' : (invoice().customer.legalName || 'ΙΔΙΩΤΗΣ / ΠΕΛΑΤΗΣ') }}
+            </div>
+            @if (!isRetailDoc(invoice().invoiceType) && invoice().customer.address; as cAddr) {
+              @if (cAddr.street || cAddr.city) {
+                <div class="text-slate-600">{{ cAddr.street }} {{ cAddr.number }} {{ cAddr.postalCode }} {{ cAddr.city }}</div>
+              }
+            }
+          </div>
+          <div class="space-y-0.5 font-mono text-slate-700 sm:text-right">
+            <div>Α.Φ.Μ.: <strong>{{ isRetailDoc(invoice().invoiceType) ? '—' : (invoice().customer.afm || '—') }}</strong></div>
+            @if (!isRetailDoc(invoice().invoiceType) && invoice().customer.doy) {
+              <div>Δ.Ο.Υ.: <strong>{{ invoice().customer.doy }}</strong></div>
+            }
+          </div>
+        </div>
+
+        <!-- Optional Movement Details -->
+        @if (invoice().movement; as mov) {
+          <div class="bg-amber-50/60 border border-amber-200 rounded-lg p-2.5 text-[10px] grid grid-cols-2 sm:grid-cols-3 gap-2">
+            @if (mov.vehicleNumber) {
+              <div><span class="font-bold text-slate-700">Όχημα:</span> <span class="font-mono font-bold">{{ mov.vehicleNumber }}</span></div>
+            }
+            @if (mov.movePurpose) {
+              <div><span class="font-bold text-slate-700">Σκοπός:</span> {{ getPurposeLabel(mov.movePurpose) }}</div>
+            }
+            @if (mov.dispatchDateTime) {
+              <div><span class="font-bold text-slate-700">Έναρξη:</span> <span class="font-mono">{{ mov.dispatchDateTime }}</span></div>
+            }
+            @if (mov.addressFrom?.city || mov.addressFrom?.street) {
+              <div><span class="font-bold text-slate-700">Φόρτωση:</span> {{ mov.addressFrom?.street }} {{ mov.addressFrom?.number }}, {{ mov.addressFrom?.city }}</div>
+            }
+            @if (mov.addressTo?.city || mov.addressTo?.street) {
+              <div class="sm:col-span-2"><span class="font-bold text-slate-700">Προορισμός:</span> {{ mov.addressTo?.street }} {{ mov.addressTo?.number }}, {{ mov.addressTo?.postalCode }} {{ mov.addressTo?.city }}</div>
+            }
+          </div>
+        }
+
+        <!-- Line Items Table -->
+        <table class="w-full border-collapse text-[10.5px]">
+          <thead>
+            <tr class="bg-slate-900 text-white text-[9.5px] uppercase tracking-wider">
+              <th class="py-2 px-1.5 text-left w-7 whitespace-nowrap">#</th>
+              <th class="py-2 px-1.5 text-left whitespace-nowrap">Περιγραφή</th>
+              <th class="py-2 px-1.5 text-right w-20 whitespace-nowrap">Ποσ.</th>
               @if (!isDispatch()) {
-                <td class="py-1.5 px-2 text-right font-mono">{{ (line.unitPrice || 0) | number:'1.2-2' }} €</td>
-                <td class="py-1.5 px-2 text-right font-mono">{{ (line.discountPercentage || 0) | number:'1.0-1' }}%</td>
-                <td class="py-1.5 px-2 text-right font-mono">{{ (line.netValue || 0) | number:'1.2-2' }} €</td>
-                <td class="py-1.5 px-2 text-right font-mono">{{ line.vatPercentage ?? 24 }}%</td>
-                <td class="py-1.5 px-2 text-right font-mono font-bold text-slate-900">{{ (line.totalValue || 0) | number:'1.2-2' }} €</td>
+                <th class="py-2 px-1.5 text-right w-22 whitespace-nowrap">Τιμή Μον.</th>
+                <th class="py-2 px-1.5 text-right w-15 whitespace-nowrap">Έκπτ. %</th>
+                <th class="py-2 px-1.5 text-right w-20 whitespace-nowrap">Καθαρή</th>
+                <th class="py-2 px-1.5 text-right w-15 whitespace-nowrap">ΦΠΑ %</th>
+                <th class="py-2 px-1.5 text-right w-22 whitespace-nowrap">Σύνολο</th>
               } @else {
-                <td class="py-1.5 px-2 text-right font-mono">0%</td>
+                <th class="py-2 px-1.5 text-right w-16 whitespace-nowrap">ΦΠΑ %</th>
               }
             </tr>
-          }
-        </tbody>
-      </table>
-    </div>
-
-    <!-- Optional Notes & Bank Accounts (Smaller text lines right above footer divider) -->
-    @if (invoice().notes || invoice().issuer?.bankAccounts?.length) {
-      <div class="mt-auto mb-1.5 text-[8.5px] leading-tight text-slate-600 space-y-0.5">
-        @if (invoice().notes) {
-          <p><span class="font-bold text-slate-800">Σημειώσεις:</span> {{ invoice().notes }}</p>
-        }
-        @if (invoice().issuer?.bankAccounts?.length) {
-          <p><span class="font-bold text-slate-800">Τραπεζικοί Λογαριασμοί:</span> {{ invoice().issuer.bankAccounts.join(' • ') }}</p>
-        }
-      </div>
-    }
-
-    <!-- ================================================================= -->
-    <!-- IMMUTABLE 2-COLUMN PRINT TABLE (CANNOT WRAP UNDER TOTALS)         -->
-    <!-- ================================================================= -->
-    <div [class.mt-auto]="!invoice().notes && !invoice().issuer?.bankAccounts?.length" class="print-footer-container pt-3 border-t-2 border-slate-900 w-full">
-      <table style="width: 100%; border-collapse: collapse; border: none; margin: 0; padding: 0;">
-        <tbody>
-          <tr style="vertical-align: top; border: none;">
-            
-            <!-- LEFT CELL: 55% Width (QR Signature & Verification) -->
-            <td style="width: 55%; padding: 0; vertical-align: top; border: none;">
-              <div style="display: flex; align-items: flex-start; gap: 8px;">
-                @if (invoice().qrUrl) {
-                  <div style="width: 76px; height: 76px; border: 1px solid #cbd5e1; padding: 2px; background: #ffffff; flex-shrink: 0;">
-                    <img 
-                      [src]="getQrImageUrl(invoice().qrUrl)" 
-                      alt="AADE QR Signature" 
-                      style="width: 100%; height: 100%; object-fit: contain; display: block;" 
-                      loading="eager"
-                    />
-                  </div>
+          </thead>
+          <tbody class="divide-y divide-slate-200 border-b border-slate-300">
+            @for (line of invoice().lines; track line.lineNumber || $index) {
+              <tr>
+                <td class="py-1.5 px-2 font-mono text-slate-500">{{ $index + 1 }}</td>
+                <td class="py-1.5 px-2 font-semibold text-slate-900">{{ line.description }}</td>
+                <td class="py-1.5 px-2 text-right font-mono">
+                  {{ line.quantity }} {{ getUnitLabel(line.measurementUnit || line.unitMeasurement, invoice().invoiceType) }}
+                </td>
+                @if (!isDispatch()) {
+                  <td class="py-1.5 px-2 text-right font-mono">{{ (line.unitPrice || 0) | number:'1.2-2' }} €</td>
+                  <td class="py-1.5 px-2 text-right font-mono">{{ (line.discountPercentage || 0) | number:'1.0-1' }}%</td>
+                  <td class="py-1.5 px-2 text-right font-mono">{{ (line.netValue || 0) | number:'1.2-2' }} €</td>
+                  <td class="py-1.5 px-2 text-right font-mono">{{ line.vatPercentage ?? 24 }}%</td>
+                  <td class="py-1.5 px-2 text-right font-mono font-bold text-slate-900">{{ (line.totalValue || 0) | number:'1.2-2' }} €</td>
+                } @else {
+                  <td class="py-1.5 px-2 text-right font-mono">0%</td>
                 }
-                <div style="font-family: monospace; font-size: 9px; line-height: 1.35; color: #0f172a;">
-                  <div style="font-weight: bold; text-transform: uppercase; font-size: 8.5px;">Ψηφιακη Σημανση myDATA AADE</div>
-                  <div>MARK: <b style="font-size: 9px;">{{ invoice().mark || '—' }}</b></div>
-                  @if (invoice().uid) {
-                    <div style="color: #475569; font-size: 8px;">UID: {{ invoice().uid }}</div>
-                  }
-                  <div style="color: #64748b; font-size: 7.5px; font-style: italic; margin-top: 2px;">
-                    Επαλήθευση εγκυρότητας μέσω σάρωσης QR
-                  </div>
-                  <div style="font-family: sans-serif; color: #94a3b8; font-size: 8px; margin-top: 2px;">
-                    Σελίδα 1 / 1
-                  </div>
-                </div>
-              </div>
-            </td>
-
-            <!-- RIGHT CELL: 45% Width (Financial Totals) -->
-            <td style="width: 45%; padding: 0; vertical-align: top; text-align: right; border: none;">
-              @if (!isDispatch()) {
-                <div style="display: inline-block; width: 100%; max-width: 250px; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 8px 10px; font-size: 11px;">
-                  <div style="display: flex; justify-content: space-between; color: #475569; margin-bottom: 3px;">
-                    <span>Καθαρή Αξία:</span>
-                    <span style="font-family: monospace; font-weight: bold; color: #0f172a;">
-                      {{ (invoice().totals.totalNetValue || 0) | number:'1.2-2' }} €
-                    </span>
-                  </div>
-                  <div style="display: flex; justify-content: space-between; color: #475569; margin-bottom: 3px;">
-                    <span>Συνολικός Φ.Π.Α.:</span>
-                    <span style="font-family: monospace; font-weight: bold; color: #0f172a;">
-                      {{ (invoice().totals.totalVatAmount || 0) | number:'1.2-2' }} €
-                    </span>
-                  </div>
-                  <div style="display: flex; justify-content: space-between; font-weight: 900; color: #0f172a; border-top: 1px solid #cbd5e1; padding-top: 4px; margin-top: 4px; font-size: 12px;">
-                    <span>Πληρωτέο:</span>
-                    <span style="font-family: monospace; font-size: 13px;">
-                      {{ (invoice().totals.totalGrossValue || 0) | number:'1.2-2' }} €
-                    </span>
-                  </div>
-
-                  @if (invoice().previousBalance !== undefined && invoice().previousBalance !== null) {
-                    <div style="display: flex; justify-content: space-between; color: #475569; border-top: 1px dashed #cbd5e1; padding-top: 3px; margin-top: 4px; font-size: 10px;">
-                      <span>Προηγ. Υπόλοιπο:</span>
-                      <span style="font-family: monospace;">{{ invoice().previousBalance | number:'1.2-2' }} €</span>
-                    </div>
-                    <div style="display: flex; justify-content: space-between; font-weight: 800; color: #0f172a; font-size: 10.5px;">
-                      <span>Νέο Υπόλοιπο:</span>
-                      <span style="font-family: monospace;">{{ ((invoice().previousBalance || 0) + (invoice().totals.totalGrossValue || 0)) | number:'1.2-2' }} €</span>
-                    </div>
-                  }
-                </div>
-              }
-            </td>
-
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-  </div>
-  </div>
-  </div>
-}
-
-@case ('thermal80') {
-  <div #printContainer class="thermal-receipt bg-white text-black font-mono text-xs p-2 max-w-[80mm] mx-auto">
-  <div class="thermal-receipt mx-auto bg-white text-slate-900 font-mono text-[11px] leading-tight p-3 border border-slate-200 shadow-xs max-w-[80mm]">
-    
-    @if (invoice().status === 'CANCELLED' || invoice().isCancelled) {
-      <div class="border-2 border-red-600 text-red-600 font-black text-center text-xs uppercase py-1 mb-2">
-        *** ΠΙΣΤΩΤΙΚΟ / ΑΚΥΡΩΤΙΚΟ ***
-      </div>
-    }
-
-    <div class="text-center pb-2 border-b border-dashed border-slate-400 space-y-0.5">
-      @if (invoice().issuer?.logoUrl) {
-        <img [src]="invoice().issuer.logoUrl" alt="Logo" class="h-8 w-auto mx-auto mb-1 object-contain" />
-      }
-      <h2 class="text-sm font-black uppercase tracking-tight">
-        {{ invoice().issuer.tradeName || invoice().issuer.legalName || 'ΕΠΙΧΕΙΡΗΣΗ' }}
-      </h2>
-      @if (invoice().issuer.activity) {
-        <p class="text-[10px]">{{ invoice().issuer.activity }}</p>
-      }
-      <p>ΑΦΜ: {{ invoice().issuer.afm || '—' }} | ΔΟΥ: {{ invoice().issuer.doy || '—' }}</p>
-      @if (invoice().issuer.address; as addr) {
-        <p class="text-[10px]">{{ addr.street }} {{ addr.number }}, {{ addr.postalCode }} {{ addr.city }}</p>
-      }
-      @if (invoice().issuer.phone || invoice().issuer.email) {
-        <p class="text-[9px]">
-          @if (invoice().issuer.phone) { <span>Τηλ: {{ invoice().issuer.phone }}</span> }
-          @if (invoice().issuer.phone && invoice().issuer.email) { <span> | </span> }
-          @if (invoice().issuer.email) { <span>{{ invoice().issuer.email }}</span> }
-        </p>
-      }
-      @if (invoice().issuer.website) {
-        <p class="text-[9px]">{{ invoice().issuer.website }}</p>
-      }
-    </div>
-
-    <div class="py-2 border-b border-dashed border-slate-400 space-y-0.5 text-[10px]">
-      <div class="font-bold text-center uppercase">{{ getDocTitle(invoice().invoiceType) }}</div>
-      <div class="flex items-center justify-between gap-2 text-xs">
-        <span>ΣΕΙΡΑ/ΑΡ.: <strong>{{ invoice().series }} - {{ invoice().documentNumber }}</strong></span>
-        <span>ΗΜ/ΝΙΑ: <strong>{{ invoice().issueDate }}</strong></span>
-      </div>
-      @if (isRetailDoc(invoice().invoiceType)) {
-        <div>ΠΕΛΑΤΗΣ: {{ invoice().customer.legalName || 'ΛΙΑΝΙΚΗ' }}</div>
-      } @else {
-        <div>ΛΗΠΤΗΣ: {{ invoice().customer.legalName || '—' }}</div>
-        <div>ΑΦΜ: {{ invoice().customer.afm || '—' }}</div>
-      }
-    </div>
-
-    <div class="py-2 border-b border-dashed border-slate-400">
-      <div class="flex justify-between text-[10px] font-bold pb-1 border-b border-slate-200">
-        <span>ΕΙΔΟΣ</span>
-        <span>ΠΟΣ x ΤΙΜΗ</span>
-        <span>ΑΞΙΑ</span>
-      </div>
-      <div class="divide-y divide-slate-100 pt-1 space-y-1">
-        @for (line of invoice().lines; track line.lineNumber || $index) {
-          <div class="pt-1">
-            <div class="font-bold truncate">{{ line.description }}</div>
-            <div class="flex justify-between text-[10px] text-slate-600">
-              <span>
-                {{ line.quantity }} {{ getUnitLabel(line.measurementUnit || line.unitMeasurement, invoice().invoiceType) }}
-                x {{ line.unitPrice | number:'1.2-2' }} €
-              </span>
-              <span class="font-bold text-slate-900">{{ line.totalValue | number:'1.2-2' }} €</span>
-            </div>
-          </div>
-        }
-      </div>
-    </div>
-
-    <!-- Group totals + QR block to prevent multi-page splitting -->
-    <div class="avoid-break mt-2">
-      <div class="py-2 border-b border-dashed border-slate-400 space-y-1 text-right">
-        <div class="flex justify-between text-[10px]">
-          <span>ΚΑΘΑΡΗ ΑΞΙΑ:</span>
-          <span>{{ (invoice().totals.totalNetValue || 0) | number:'1.2-2' }} €</span>
-        </div>
-        <div class="flex justify-between text-[10px]">
-          <span>Φ.Π.Α.:</span>
-          <span>{{ (invoice().totals.totalVatAmount || 0) | number:'1.2-2' }} €</span>
-        </div>
-        <div class="flex justify-between text-xs font-black border-t border-slate-400 pt-1 text-slate-950">
-          <span>ΣΥΝΟΛΟ:</span>
-          <span>{{ (invoice().totals.totalGrossValue || 0) | number:'1.2-2' }} €</span>
-        </div>
-
-        @if (invoice().previousBalance !== undefined && invoice().previousBalance !== null) {
-          <div class="flex justify-between text-[9.5px] pt-1">
-            <span>ΠΡΟΗΓ. ΥΠΟΛΟΙΠΟ:</span>
-            <span>{{ invoice().previousBalance | number:'1.2-2' }} €</span>
-          </div>
-          <div class="flex justify-between text-[9.5px] font-bold">
-            <span>ΝΕΟ ΥΠΟΛΟΙΠΟ:</span>
-            <span>{{ ((invoice().previousBalance || 0) + (invoice().totals.totalGrossValue || 0)) | number:'1.2-2' }} €</span>
-          </div>
-        }
+              </tr>
+            }
+          </tbody>
+        </table>
       </div>
 
-      <!-- Optional Notes & Bank Accounts (Smaller text lines) -->
+      <!-- Optional Notes & Bank Accounts -->
       @if (invoice().notes || invoice().issuer?.bankAccounts?.length) {
-        <div class="py-1.5 border-b border-dashed border-slate-400 text-[8px] leading-tight text-slate-600 space-y-0.5 text-left">
+        <div class="mt-4 mb-1.5 text-[8.5px] leading-tight text-slate-600 space-y-0.5">
           @if (invoice().notes) {
-            <div><span class="font-bold text-slate-800">ΣΗΜΕΙΩΣΕΙΣ:</span> {{ invoice().notes }}</div>
+            <p><span class="font-bold text-slate-800">Σημειώσεις:</span> {{ invoice().notes }}</p>
           }
           @if (invoice().issuer?.bankAccounts?.length) {
-            <div class="font-bold text-slate-800 pt-0.5">ΤΡΑΠΕΖΙΚΟΙ ΛΟΓΑΡΙΑΣΜΟΙ:</div>
-            @for (bank of invoice().issuer.bankAccounts; track $index) {
-              @if (bank) {
-                <div class="break-all">{{ bank }}</div>
-              }
-            }
+            <p><span class="font-bold text-slate-800">Τραπεζικοί Λογαριασμοί:</span> {{ invoice().issuer.bankAccounts.join(' • ') }}</p>
           }
         </div>
       }
 
-      <!-- Optional Signatures (B2B / Dispatch) -->
-      @if (!isRetailDoc(invoice().invoiceType)) {
-        <div class="grid grid-cols-2 gap-2 py-2 border-b border-dashed border-slate-400 text-center text-[9px]">
-          <div>
-            <div class="font-bold">ΕΚΔΟΣΗ</div>
-            <div class="h-6 border-b border-slate-400"></div>
-          </div>
-          <div>
-            <div class="font-bold">ΠΑΡΑΛΑΒΗ</div>
-            <div class="h-6 border-b border-slate-400"></div>
-          </div>
+      <!-- Immutable 2-Column Footer -->
+      <div class="print-footer-container mt-4 pt-3 border-t-2 border-slate-900 w-full">
+        <table style="width: 100%; border-collapse: collapse; border: none; margin: 0; padding: 0;">
+          <tbody>
+            <tr style="vertical-align: top; border: none;">
+              
+              <!-- LEFT CELL: QR Signature & Verification -->
+              <td style="width: 55%; padding: 0; vertical-align: top; border: none;">
+                <div style="display: flex; align-items: flex-start; gap: 8px;">
+                  @if (invoice().qrUrl) {
+                    <div style="width: 74px; height: 74px; border: 1px solid #cbd5e1; padding: 2px; background: #ffffff; flex-shrink: 0;">
+                      <img 
+                        [src]="getQrImageUrl(invoice().qrUrl)" 
+                        alt="AADE QR Signature" 
+                        style="width: 100%; height: 100%; object-fit: contain; display: block;" 
+                        loading="eager"
+                      />
+                    </div>
+                  }
+                  <div style="font-family: monospace; font-size: 9px; line-height: 1.35; color: #0f172a;">
+                    <div style="font-weight: bold; text-transform: uppercase; font-size: 8.5px;">
+                      {{ invoice().providerSignature ? 'Ψηφιακη Σημανση ΥΠΑΗΕΣ & myDATA AADE' : 'Ψηφιακη Σημανση myDATA AADE' }}
+                    </div>
+                    <div>MARK: <b style="font-size: 9px;">{{ invoice().mark || '—' }}</b></div>
+                    @if (invoice().uid) {
+                      <div style="color: #475569; font-size: 8px;">UID: {{ invoice().uid }}</div>
+                    }
+                    @if (invoice().providerSignature) {
+                      <div style="color: #065f46; font-size: 7.5px; word-break: break-all;">
+                        ΥΠΑΗΕΣ SIG: {{ invoice().providerSignature }}
+                      </div>
+                    }
+                    <div style="color: #64748b; font-size: 7.5px; font-style: italic; margin-top: 2px;">
+                      Επαλήθευση εγκυρότητας μέσω σάρωσης QR • Σελίδα 1 / 1
+                    </div>
+                  </div>
+                </div>
+              </td>
+
+              <!-- RIGHT CELL: Financial Totals -->
+              <td style="width: 45%; padding: 0; vertical-align: top; text-align: right; border: none;">
+                @if (!isDispatch()) {
+                  <div style="display: inline-block; width: 100%; max-width: 250px; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 8px 10px; font-size: 11px;">
+                    <div style="display: flex; justify-content: space-between; color: #475569; margin-bottom: 3px;">
+                      <span>Καθαρή Αξία:</span>
+                      <span style="font-family: monospace; font-weight: bold; color: #0f172a;">
+                        {{ (invoice().totals.totalNetValue || 0) | number:'1.2-2' }} €
+                      </span>
+                    </div>
+                    <div style="display: flex; justify-content: space-between; color: #475569; margin-bottom: 3px;">
+                      <span>Συνολικός Φ.Π.Α.:</span>
+                      <span style="font-family: monospace; font-weight: bold; color: #0f172a;">
+                        {{ (invoice().totals.totalVatAmount || 0) | number:'1.2-2' }} €
+                      </span>
+                    </div>
+                    <div style="display: flex; justify-content: space-between; font-weight: 900; color: #0f172a; border-top: 1px solid #cbd5e1; padding-top: 4px; margin-top: 4px; font-size: 12px;">
+                      <span>Πληρωτέο:</span>
+                      <span style="font-family: monospace; font-size: 13px;">
+                        {{ (invoice().totals.totalGrossValue || 0) | number:'1.2-2' }} €
+                      </span>
+                    </div>
+
+                    @if (invoice().previousBalance !== undefined && invoice().previousBalance !== null) {
+                      <div style="display: flex; justify-content: space-between; color: #475569; border-top: 1px dashed #cbd5e1; padding-top: 3px; margin-top: 4px; font-size: 10px;">
+                        <span>Προηγ. Υπόλοιπο:</span>
+                        <span style="font-family: monospace;">{{ invoice().previousBalance | number:'1.2-2' }} €</span>
+                      </div>
+                      <div style="display: flex; justify-content: space-between; font-weight: 800; color: #0f172a; font-size: 10.5px;">
+                        <span>Νέο Υπόλοιπο:</span>
+                        <span style="font-family: monospace;">{{ ((invoice().previousBalance || 0) + (invoice().totals.totalGrossValue || 0)) | number:'1.2-2' }} €</span>
+                      </div>
+                    }
+                  </div>
+                }
+              </td>
+
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  }
+
+  @case ('thermal80') {
+    <div
+      #printContainer
+      class="thermal-receipt mx-auto bg-white text-slate-900 font-mono text-[11px] leading-tight p-3 border border-slate-200 shadow-xs max-w-[80mm]"
+    >
+      @if (invoice().status === 'CANCELLED' || invoice().isCancelled) {
+        <div class="border-2 border-red-600 text-red-600 font-black text-center text-xs uppercase py-1 mb-2">
+          *** ΠΙΣΤΩΤΙΚΟ / ΑΚΥΡΩΤΙΚΟ ***
         </div>
       }
 
-      <div class="pt-3 text-center space-y-1.5">
-        @if (invoice().qrUrl) {
-          <div class="flex justify-center">
-            <div class="w-24 h-24 p-0.5 bg-white border border-slate-300">
-              <img 
-                [src]="getQrImageUrl(invoice().qrUrl)" 
-                alt="AADE QR" 
-                class="w-full h-full object-contain" 
-                loading="eager"
-              />
+      <div class="text-center pb-2 border-b border-dashed border-slate-400 space-y-0.5">
+        @if (invoice().issuer?.logoUrl) {
+          <img [src]="invoice().issuer.logoUrl" alt="Logo" class="h-8 w-auto mx-auto mb-1 object-contain" />
+        }
+        <h2 class="text-sm font-black uppercase tracking-tight">
+          {{ invoice().issuer.tradeName || invoice().issuer.legalName || 'ΕΠΙΧΕΙΡΗΣΗ' }}
+        </h2>
+        @if (invoice().issuer.activity) {
+          <p class="text-[10px]">{{ invoice().issuer.activity }}</p>
+        }
+        <p>ΑΦΜ: {{ invoice().issuer.afm || '—' }} | ΔΟΥ: {{ invoice().issuer.doy || '—' }}</p>
+        @if (invoice().issuer.address; as addr) {
+          <p class="text-[10px]">{{ addr.street }} {{ addr.number }}, {{ addr.postalCode }} {{ addr.city }}</p>
+        }
+        @if (invoice().issuer.phone || invoice().issuer.email) {
+          <p class="text-[9px]">
+            @if (invoice().issuer.phone) { <span>Τηλ: {{ invoice().issuer.phone }}</span> }
+            @if (invoice().issuer.phone && invoice().issuer.email) { <span> | </span> }
+            @if (invoice().issuer.email) { <span>{{ invoice().issuer.email }}</span> }
+          </p>
+        }
+        @if (invoice().issuer.website) {
+          <p class="text-[9px]">{{ invoice().issuer.website }}</p>
+        }
+      </div>
+
+      <div class="py-2 border-b border-dashed border-slate-400 space-y-0.5 text-[10px]">
+        <div class="font-bold text-center uppercase">{{ getDocTitle(invoice().invoiceType) }}</div>
+        <div class="flex items-center justify-between gap-2 text-xs">
+          <span>ΣΕΙΡΑ/ΑΡ.: <strong>{{ invoice().series }} - {{ invoice().documentNumber }}</strong></span>
+          <span>ΗΜ/ΝΙΑ: <strong>{{ invoice().issueDate }}</strong></span>
+        </div>
+        @if (isRetailDoc(invoice().invoiceType)) {
+          <div>ΠΕΛΑΤΗΣ: ΠΕΛΑΤΗΣ ΛΙΑΝΙΚΗΣ</div>
+        } @else {
+          <div>ΛΗΠΤΗΣ: {{ invoice().customer.legalName || '—' }}</div>
+          <div>ΑΦΜ: {{ invoice().customer.afm || '—' }}</div>
+        }
+      </div>
+
+      <div class="py-2 border-b border-dashed border-slate-400">
+        <div class="flex justify-between text-[10px] font-bold pb-1 border-b border-slate-200">
+          <span>ΕΙΔΟΣ</span>
+          <span>ΠΟΣ x ΤΙΜΗ</span>
+          <span>ΑΞΙΑ</span>
+        </div>
+        <div class="divide-y divide-slate-100 pt-1 space-y-1">
+          @for (line of invoice().lines; track line.lineNumber || $index) {
+            <div class="pt-1">
+              <div class="font-bold truncate">{{ line.description }}</div>
+              <div class="flex justify-between text-[10px] text-slate-600">
+                <span>
+                  {{ line.quantity }} {{ getUnitLabel(line.measurementUnit || line.unitMeasurement, invoice().invoiceType) }}
+                  x {{ line.unitPrice | number:'1.2-2' }} €
+                </span>
+                <span class="font-bold text-slate-900">{{ line.totalValue | number:'1.2-2' }} €</span>
+              </div>
+            </div>
+          }
+        </div>
+      </div>
+
+      <div class="avoid-break mt-2">
+        <div class="py-2 border-b border-dashed border-slate-400 space-y-1 text-right">
+          <div class="flex justify-between text-[10px]">
+            <span>ΚΑΘΑΡΗ ΑΞΙΑ:</span>
+            <span>{{ (invoice().totals.totalNetValue || 0) | number:'1.2-2' }} €</span>
+          </div>
+          <div class="flex justify-between text-[10px]">
+            <span>Φ.Π.Α.:</span>
+            <span>{{ (invoice().totals.totalVatAmount || 0) | number:'1.2-2' }} €</span>
+          </div>
+          <div class="flex justify-between text-xs font-black border-t border-slate-400 pt-1 text-slate-950">
+            <span>ΣΥΝΟΛΟ:</span>
+            <span>{{ (invoice().totals.totalGrossValue || 0) | number:'1.2-2' }} €</span>
+          </div>
+
+          @if (invoice().previousBalance !== undefined && invoice().previousBalance !== null) {
+            <div class="flex justify-between text-[9.5px] pt-1">
+              <span>ΠΡΟΗΓ. ΥΠΟΛΟΙΠΟ:</span>
+              <span>{{ invoice().previousBalance | number:'1.2-2' }} €</span>
+            </div>
+            <div class="flex justify-between text-[9.5px] font-bold">
+              <span>ΝΕΟ ΥΠΟΛΟΙΠΟ:</span>
+              <span>{{ ((invoice().previousBalance || 0) + (invoice().totals.totalGrossValue || 0)) | number:'1.2-2' }} €</span>
+            </div>
+          }
+        </div>
+
+        @if (invoice().notes || invoice().issuer?.bankAccounts?.length) {
+          <div class="py-1.5 border-b border-dashed border-slate-400 text-[8px] leading-tight text-slate-600 space-y-0.5 text-left">
+            @if (invoice().notes) {
+              <div><span class="font-bold text-slate-800">ΣΗΜΕΙΩΣΕΙΣ:</span> {{ invoice().notes }}</div>
+            }
+            @if (invoice().issuer?.bankAccounts?.length) {
+              <div class="font-bold text-slate-800 pt-0.5">ΤΡΑΠΕΖΙΚΟΙ ΛΟΓΑΡΙΑΣΜΟΙ:</div>
+              @for (bank of invoice().issuer.bankAccounts; track $index) {
+                @if (bank) {
+                  <div class="break-all">{{ bank }}</div>
+                }
+              }
+            }
+          </div>
+        }
+
+        @if (!isRetailDoc(invoice().invoiceType)) {
+          <div class="grid grid-cols-2 gap-2 py-2 border-b border-dashed border-slate-400 text-center text-[9px]">
+            <div>
+              <div class="font-bold">ΕΚΔΟΣΗ</div>
+              <div class="h-6 border-b border-slate-400"></div>
+            </div>
+            <div>
+              <div class="font-bold">ΠΑΡΑΛΑΒΗ</div>
+              <div class="h-6 border-b border-slate-400"></div>
             </div>
           </div>
         }
-        <div class="text-[9px] space-y-0.5">
-          <p class="font-bold">myDATA AADE</p>
-          <p class="break-all">MARK: {{ invoice().mark || '—' }}</p>
-          <p class="break-all text-[8px] text-slate-600">UID: {{ invoice().uid || '—' }}</p>
+
+        <div class="pt-3 text-center space-y-1.5">
+          @if (invoice().qrUrl) {
+            <div class="flex justify-center">
+              <div class="w-24 h-24 p-0.5 bg-white border border-slate-300">
+                <img 
+                  [src]="getQrImageUrl(invoice().qrUrl)" 
+                  alt="AADE QR" 
+                  class="w-full h-full object-contain" 
+                  loading="eager"
+                />
+              </div>
+            </div>
+          }
+          <div class="text-[9px] space-y-0.5">
+            <p class="font-bold">{{ invoice().providerSignature ? 'ΥΠΑΗΕΣ & myDATA AADE' : 'myDATA AADE' }}</p>
+            <p class="break-all">MARK: {{ invoice().mark || '—' }}</p>
+            <p class="break-all text-[8px] text-slate-600">UID: {{ invoice().uid || '—' }}</p>
+            @if (invoice().providerSignature) {
+              <p class="break-all text-[7.5px] text-emerald-700">SIG: {{ invoice().providerSignature }}</p>
+            }
+          </div>
+          <p class="text-[8px] text-slate-500 pt-1">Ευχαριστούμε για την προτίμησή σας!</p>
         </div>
-        <p class="text-[8px] text-slate-500 pt-1">Ευχαριστούμε για την προτίμησή σας!</p>
       </div>
     </div>
-  </div>
-  </div>
-}
+  }
 }

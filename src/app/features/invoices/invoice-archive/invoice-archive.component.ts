@@ -20,7 +20,11 @@ import {
   PrintableInvoiceData,
 } from '../invoice-print/invoice-print.component';
 
-type FilterStatus = 'ALL' | 'TRANSMITTED' | 'DRAFT' | 'FAILED';
+type FilterStatus = 'ALL' | 'TRANSMITTED' | 'DRAFT' | 'FAILED' | 'CANCELLED';
+
+const DISPATCH_TYPES = ['9.1', '9.2', '9.3', '10.1', '10.2'];
+const CREDIT_NOTE_TYPES = ['5.1', '5.2', '11.4'];
+const RETAIL_TYPES = ['11.1', '11.2', '11.4'];
 
 @Component({
   selector: 'maranth-invoice-archive',
@@ -55,7 +59,7 @@ export class InvoiceArchiveComponent implements OnInit {
   public readonly searchQuery = signal<string>('');
   public readonly selectedType = signal<string>('ALL');
   public readonly selectedStatus = signal<FilterStatus>('ALL');
-  
+
   public readonly highlightedId = signal<string | null>(null);
   public readonly retryingId = signal<string | null>(null);
 
@@ -63,38 +67,34 @@ export class InvoiceArchiveComponent implements OnInit {
   public readonly selectedPrintData = signal<PrintableInvoiceData | null>(null);
 
   async ngOnInit(): Promise<void> {
-  // 1. Subscribe synchronously BEFORE any 'await' so injection context is valid!
-  this.route.queryParams
-    .pipe(takeUntilDestroyed(this.destroyRef))
-    .subscribe(async (params: Params) => {
-      const rawTarget = params['createdId'] || params['mark'];
-      if (rawTarget && String(rawTarget).trim() !== '') {
-        this.highlightedId.set(String(rawTarget).trim());
-      }
-    });
+    this.route.queryParams
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((params: Params) => {
+        const rawTarget = params['createdId'] || params['mark'];
+        if (rawTarget && String(rawTarget).trim() !== '') {
+          this.highlightedId.set(String(rawTarget).trim());
+        }
+      });
 
-  // 2. Also read snapshot immediately in case route already resolved
-  const snapTarget =
-    this.route.snapshot.queryParams['createdId'] ||
-    this.route.snapshot.queryParams['mark'];
-  if (snapTarget && String(snapTarget).trim() !== '') {
-    this.highlightedId.set(String(snapTarget).trim());
+    const snapTarget =
+      this.route.snapshot.queryParams['createdId'] ||
+      this.route.snapshot.queryParams['mark'];
+    if (snapTarget && String(snapTarget).trim() !== '') {
+      this.highlightedId.set(String(snapTarget).trim());
+    }
+
+    await this.loadInvoices();
   }
 
-  // 3. Now load invoices from Dexie
-  await this.loadInvoices();
-}
-
-  // Single consolidated method matching either internal UUID/ID or AADE MARK
   public isHighlighted(inv: LocalInvoiceRecord): boolean {
-  const hl = this.highlightedId();
-  if (!hl) return false;
-  const target = String(hl).trim();
-  return (
-    String(inv.id ?? '').trim() === target ||
-    String(inv.mark ?? '').trim() === target
-  );
-}
+    const hl = this.highlightedId();
+    if (!hl) return false;
+    const target = String(hl).trim();
+    return (
+      String(inv.id ?? '').trim() === target ||
+      String(inv.mark ?? '').trim() === target
+    );
+  }
 
   public clearHighlight(): void {
     this.highlightedId.set(null);
@@ -107,6 +107,10 @@ export class InvoiceArchiveComponent implements OnInit {
 
   public isRetrying(id: unknown): boolean {
     return this.retryingId() === (id != null ? String(id) : null);
+  }
+
+  public isInvoiceCancelled(inv: LocalInvoiceRecord): boolean {
+    return Boolean(inv.cancelledAt) || inv.transmissionStatus === ('CANCELLED' as any);
   }
 
   public async loadInvoices(): Promise<void> {
@@ -122,7 +126,6 @@ export class InvoiceArchiveComponent implements OnInit {
     const list = this.invoices();
     const hlId = this.highlightedId();
 
-    // Supports matching both internal ID and AADE MARK
     if (hlId) {
       const matched = list.filter((inv) => String(inv.id) === hlId || String(inv.mark) === hlId);
       if (matched.length > 0) return matched;
@@ -135,7 +138,8 @@ export class InvoiceArchiveComponent implements OnInit {
     return list.filter((inv) => {
       if (status === 'TRANSMITTED' && inv.transmissionStatus !== 'TRANSMITTED') return false;
       if (status === 'FAILED' && inv.transmissionStatus !== 'FAILED') return false;
-      if (status === 'DRAFT' && inv.transmissionStatus === 'TRANSMITTED') return false;
+      if (status === 'CANCELLED' && !this.isInvoiceCancelled(inv)) return false;
+      if (status === 'DRAFT' && inv.transmissionStatus !== 'DRAFT') return false;
 
       if (type !== 'ALL' && inv.invoiceType !== type) return false;
 
@@ -152,29 +156,45 @@ export class InvoiceArchiveComponent implements OnInit {
   });
 
   public readonly totalsSummary = computed(() => {
-  const list = this.filteredInvoices();
-  const active = list.filter((i) => !this.isInvoiceCancelled(i));
+    const list = this.filteredInvoices();
+    const active = list.filter((i) => !this.isInvoiceCancelled(i));
 
-  const net = active.reduce((acc, i: any) => acc + (Number(i.totalNet ?? i.netTotal ?? i.totals?.totalNetValue) || 0), 0);
-  const vat = active.reduce((acc, i: any) => acc + (Number(i.totalVat ?? i.vatTotal ?? i.totals?.totalVatAmount) || 0), 0);
-  const gross = active.reduce((acc, i: any) => acc + (Number(i.totalGross ?? i.grossTotal ?? i.totals?.totalGrossValue) || 0), 0);
+    let net = 0;
+    let vat = 0;
+    let gross = 0;
 
-  const transmitted = active.filter((i) => i.transmissionStatus === 'TRANSMITTED').length;
-  const rate = active.length > 0 ? Math.round((transmitted / active.length) * 100) : 0;
+    for (const i of active as any[]) {
+      const docType = String(i.invoiceType || '').trim();
+      if (DISPATCH_TYPES.includes(docType)) continue;
 
-  return { net, vat, gross, transmittedCount: transmitted, successRate: rate };
-});
+      const sign = CREDIT_NOTE_TYPES.includes(docType) ? -1 : 1;
+      net += sign * (Number(i.totalNet ?? i.netTotal ?? i.totals?.totalNetValue) || 0);
+      vat += sign * (Number(i.totalVat ?? i.vatTotal ?? i.totals?.totalVatAmount) || 0);
+      gross += sign * (Number(i.totalGross ?? i.grossTotal ?? i.totals?.totalGrossValue) || 0);
+    }
+
+    const transmitted = active.filter((i) => i.transmissionStatus === 'TRANSMITTED').length;
+    const rate = active.length > 0 ? Math.round((transmitted / active.length) * 100) : 0;
+
+    return { net, vat, gross, transmittedCount: transmitted, successRate: rate };
+  });
 
   public getDocTypeBadge(type: string): string {
-    switch (type) {
+    switch (String(type || '').trim()) {
       case '1.1': return '1.1 Τιμολόγιο Πώλησης';
       case '1.2': return '1.2 Ενδοκοινοτική';
+      case '1.3': return '1.3 Εξαγωγές (Τρίτες Χώρες)';
       case '2.1': return '2.1 Παροχή Υπηρεσιών';
+      case '5.1': return '5.1 Πιστωτικό (Συσχ.)';
+      case '5.2': return '5.2 Πιστωτικό (Μη Συσχ.)';
       case '11.1': return '11.1 ΑΛΠ Λιανική';
       case '11.2': return '11.2 ΑΠΥ Παροχής';
+      case '11.4': return '11.4 Πιστωτικό Λιανικής';
       case '9.1': return '9.1 Δελτίο Αποστολής';
       case '9.2': return '9.2 Συγκεντρωτικό Δελτίο';
-      case '9.3': return '9.3 Δελτίο Συνοδευτικό';
+      case '9.3': return '9.3 Δελτίο Αποστολής';
+      case '10.1': return '10.1 Δελτίο Παραλαβής (Συσχ.)';
+      case '10.2': return '10.2 Δελτίο Παραλαβής';
       default: return type;
     }
   }
@@ -195,8 +215,10 @@ export class InvoiceArchiveComponent implements OnInit {
       parsed = {};
     }
 
+    const docType = String(inv.invoiceType || '').trim();
     const lines = parsed.lines || [];
-    const isDispatch = inv.invoiceType === '9.1' || inv.invoiceType === '9.2' || inv.invoiceType === '9.3';
+    const isDispatch = DISPATCH_TYPES.includes(docType);
+    const isRetail = RETAIL_TYPES.includes(docType);
 
     const rawPrevBal = parsed.previousBalance;
     const resolvedPrevBal =
@@ -208,7 +230,7 @@ export class InvoiceArchiveComponent implements OnInit {
       series: inv.series,
       documentNumber: Number(inv.documentNumber || 1),
       issueDate: inv.issueDate,
-      invoiceType: inv.invoiceType,
+      invoiceType: docType,
       isCancelled: this.isInvoiceCancelled(inv),
       issuer: {
         legalName: s.legalName || this.auth.activeTenant()?.name || 'Επωνυμία Επιχείρησης',
@@ -229,21 +251,32 @@ export class InvoiceArchiveComponent implements OnInit {
         logoUrl: s.logoUrl || '',
         bankAccounts: s.bankAccounts || [],
       },
-      customer: {
-        id: parsed.customer?.id || crypto.randomUUID(),
-        legalName: inv.customerName || 'ΙΔΙΩΤΗΣ / ΠΕΛΑΤΗΣ',
-        afm: inv.customerAfm || '000000000',
-        doy: parsed.customer?.doy || '',
-        branch: Number(parsed.customer?.branch ?? 0),
-        country: parsed.customer?.country || 'GR',
-        email: parsed.customer?.email || '',
-        address: {
-          street: parsed.customer?.street || '',
-          number: parsed.customer?.number || '',
-          postalCode: parsed.customer?.postalCode || '',
-          city: parsed.customer?.city || '',
-        },
-      },
+      customer: isRetail
+        ? {
+            id: 'retail',
+            legalName: 'ΠΕΛΑΤΗΣ ΛΙΑΝΙΚΗΣ',
+            afm: '—',
+            doy: '',
+            branch: 0,
+            country: 'GR',
+            email: '',
+            address: { street: '', number: '', postalCode: '', city: '' },
+          }
+        : {
+            id: parsed.customer?.id || crypto.randomUUID(),
+            legalName: inv.customerName || 'ΙΔΙΩΤΗΣ / ΠΕΛΑΤΗΣ',
+            afm: inv.customerAfm || '000000000',
+            doy: parsed.customer?.doy || '',
+            branch: Number(parsed.customer?.branch ?? 0),
+            country: parsed.customer?.country || 'GR',
+            email: parsed.customer?.email || '',
+            address: {
+              street: parsed.customer?.street || '',
+              number: parsed.customer?.number || '',
+              postalCode: parsed.customer?.postalCode || '',
+              city: parsed.customer?.city || '',
+            },
+          },
       notes: (parsed.notes || s.defaultNotes || '').trim(),
       previousBalance: resolvedPrevBal,
       lines: lines.map((l: any, idx: number) => ({
@@ -261,14 +294,15 @@ export class InvoiceArchiveComponent implements OnInit {
         totalValue: isDispatch ? 0 : Number(l.totalValue || 0),
       })),
       totals: {
-        totalNetValue: inv.totalNet,
-        totalVatAmount: inv.totalVat,
-        totalGrossValue: inv.totalGross,
+        totalNetValue: isDispatch ? 0 : inv.totalNet,
+        totalVatAmount: isDispatch ? 0 : inv.totalVat,
+        totalGrossValue: isDispatch ? 0 : inv.totalGross,
         vatBreakdowns: [],
       },
       mark: inv.mark || '',
       uid: inv.uid || '',
       qrUrl: inv.qrUrl || (inv.mark ? `https://mydatapi.aade.gr/myDATA/qrUrl?mark=${inv.mark}` : ''),
+      providerSignature: (inv as any).providerSignature || parsed.providerSignature,
       xmlPayload: undefined,
       movement: parsed.movement,
     };
@@ -279,8 +313,8 @@ export class InvoiceArchiveComponent implements OnInit {
 
   public async retryTransmission(inv: LocalInvoiceRecord): Promise<void> {
     if (this.isInvoiceCancelled(inv) || inv.transmissionStatus === 'TRANSMITTED') {
-    return;
-  }
+      return;
+    }
     const id = inv.id != null ? String(inv.id) : null;
     if (!id) return;
 
@@ -291,29 +325,27 @@ export class InvoiceArchiveComponent implements OnInit {
         inv.mark = res.mark;
         inv.uid = res.uid;
         inv.qrUrl = res.qrUrl;
+        (inv as any).providerSignature = res.providerSignature;
         inv.transmissionStatus = 'TRANSMITTED';
         inv.updatedAt = Date.now();
 
         const tenantId = inv.tenantId || this.auth.currentTenantId();
+        const patch = {
+          mark: res.mark,
+          uid: res.uid,
+          qrUrl: res.qrUrl,
+          providerSignature: res.providerSignature,
+          transmissionStatus: 'TRANSMITTED',
+          updatedAt: inv.updatedAt,
+        };
+
         try {
           await (this.db as any).invoices
             .where('[tenantId+id]')
             .equals([tenantId, inv.id])
-            .modify({
-              mark: res.mark,
-              uid: res.uid,
-              qrUrl: res.qrUrl,
-              transmissionStatus: 'TRANSMITTED',
-              updatedAt: inv.updatedAt,
-            });
+            .modify(patch);
         } catch {
-          await (this.db as any).invoices.update(inv.id, {
-            mark: res.mark,
-            uid: res.uid,
-            qrUrl: res.qrUrl,
-            transmissionStatus: 'TRANSMITTED',
-            updatedAt: inv.updatedAt,
-          });
+          await (this.db as any).invoices.update(inv.id, patch);
         }
 
         await this.loadInvoices();
@@ -337,9 +369,7 @@ export class InvoiceArchiveComponent implements OnInit {
   public async deleteDraft(inv: LocalInvoiceRecord): Promise<void> {
     if (inv.id == null || inv.transmissionStatus === 'TRANSMITTED') return;
 
-    const ok = confirm(
-      `Διαγραφή προχείρου ${inv.series}-${inv.documentNumber};`
-    );
+    const ok = confirm(`Διαγραφή προχείρου ${inv.series}-${inv.documentNumber};`);
     if (!ok) return;
 
     const tenantId = inv.tenantId || this.auth.currentTenantId();
@@ -352,10 +382,6 @@ export class InvoiceArchiveComponent implements OnInit {
     }
 
     await this.loadInvoices();
-  }
-
-  public isInvoiceCancelled(inv: LocalInvoiceRecord): boolean {
-    return Boolean(inv.cancelledAt) || inv.transmissionStatus === ('CANCELLED' as any);
   }
 
   public async confirmAndCancelInvoice(inv: LocalInvoiceRecord): Promise<void> {
@@ -375,7 +401,6 @@ export class InvoiceArchiveComponent implements OnInit {
           return false;
         }
 
-        // 1. Check raw payloadJson string (catches XML <correlatedInvoices> or any nested JSON key)
         const rawPayload =
           typeof other.payloadJson === 'string'
             ? other.payloadJson
@@ -385,7 +410,6 @@ export class InvoiceArchiveComponent implements OnInit {
           return true;
         }
 
-        // 2. Also check structured fields explicitly
         let parsed: any = {};
         try {
           parsed =
@@ -445,16 +469,12 @@ export class InvoiceArchiveComponent implements OnInit {
     if (idStr) this.retryingId.set(idStr);
 
     try {
-      const service = this.myData as any;
-      const res =
-        typeof service.cancelInvoice === 'function'
-          ? await service.cancelInvoice(inv.mark, inv)
-          : await service.cancelDocument(inv.mark, inv);
+      const res = await this.myData.cancelInvoice(inv);
 
       if (res?.success) {
         const now = Date.now();
         const cancelledAtIso = new Date(now).toISOString();
-        const cancellationMark = res.cancellationMark || res.mark || '';
+        const cancellationMark = res.cancellationMark || '';
         const invoicesTable = (this.db as any).invoices;
 
         const patch: Record<string, any> = {
@@ -467,7 +487,8 @@ export class InvoiceArchiveComponent implements OnInit {
         await invoicesTable.update(inv.id, patch);
         await this.loadInvoices();
       } else {
-        alert(`Αποτυχία ακύρωσης myDATA: ${res?.error || 'Άγνωστο σφάλμα'}`);
+        const errMsg = res?.errors?.join('\n') || 'Άγνωστο σφάλμα ακύρωσης';
+        alert(`Αποτυχία ακύρωσης myDATA: ${errMsg}`);
       }
     } catch (err: any) {
       alert(`Σφάλμα δικτύου κατά την ακύρωση: ${err?.message || err}`);

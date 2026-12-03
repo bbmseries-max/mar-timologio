@@ -1,4 +1,5 @@
 export type UserRole = 'OWNER' | 'ADMIN' | 'OPERATOR' | 'ACCOUNTANT';
+export type FiscalTransmissionMode = 'DIRECT_AADE' | 'PROVIDER_YPAHES';
 
 export type BusinessProfileType =
   | 'RETAIL_MINIMARKET'

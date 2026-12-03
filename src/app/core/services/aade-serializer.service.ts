@@ -27,11 +27,16 @@ export class AadeSerializerService {
       parsedPayload = invoice.payloadJson;
     }
 
-    // 2. Identify Document Archetype
+    // 2. Identify Document Archetype (myDATA v2.0.2)
     const invType = String(invoice.invoiceType || parsedPayload.invoiceType || '1.1').trim();
-    const isMovementOnly = invType === '9.3' || invType === '9.1' || invType === '9.2';
+    const isMovementOnly =
+      invType === '9.3' ||
+      invType === '9.1' ||
+      invType === '9.2' ||
+      invType === '10.1' ||
+      invType === '10.2';
     const is12 = invType === '1.2';
-    const isRetail = invType === '11.1' || invType === '11.2';
+    const isRetail = invType === '11.1' || invType === '11.2' || invType === '11.4';
 
     // 3. Resolve Customer / Counterpart Object
     const rawCustomer =
@@ -144,19 +149,33 @@ export class AadeSerializerService {
     const is93 = invType === '9.3';
     const is91 = invType === '9.1';
     const is92 = invType === '9.2';
+    const is101 = invType === '10.1';
+    const is102 = invType === '10.2';
     const is12 = invType === '1.2';
+    const isCreditNote = invType === '5.1' || invType === '5.2' || invType === '11.4';
 
-    // Pure movement documents (Zero value, no payment methods, NO income classification)
-    const isMovementOnly = is93 || is91 || is92;
-    const hasMovementDetails = isMovementOnly || is12;
+    // Pure movement / receiving documents (Zero value, no payment methods, category3)
+    const isMovementOnly = is93 || is91 || is92 || is101 || is102;
+
+    // Combined Τιμολόγιο - Δελτίο Αποστολής (e.g. 1.1 or 1.2 with delivery fields)
+    const hasCombinedDelivery =
+      !isMovementOnly &&
+      Boolean(
+        data.movement?.isDeliveryNote ||
+          data.movement?.vehicleNumber ||
+          data.movement?.movePurpose ||
+          data.movement?.dispatchDateTime
+      );
+
+    const hasMovementDetails = isMovementOnly || hasCombinedDelivery;
 
     const isServiceInvoice = invType === '2.1' || invType === '11.2';
-    const isRetailGoods = invType === '11.1';
+    const isRetailGoods = invType === '11.1' || invType === '11.4';
     const isRetailServices = invType === '11.2';
     const isRetail = isRetailGoods || isRetailServices;
 
     // -------------------------------------------------------------------------
-    // 1. Dynamic Issuer Construction (Multi-Tenant Profile)
+    // 1. Dynamic Issuer Construction (Multi-Tenant Profile + Demo Safe Fallback)
     // -------------------------------------------------------------------------
     const issuerAfm = String(data.issuer?.afm || '').replace(/\D/g, '').trim();
     if (!issuerAfm) {
@@ -168,14 +187,22 @@ export class AadeSerializerService {
     const fromAddr = data.movement?.addressFrom || {};
     const issuerName = this.escapeXml(data.issuer?.name || data.issuer?.legalName || '');
 
-    // Resolve store / loading address dynamically from movement input or tenant settings
-    const loadStreet = this.escapeXml((fromAddr.street || data.issuer?.street || '').trim());
-    const loadNum = this.escapeXml((fromAddr.number || data.issuer?.number || '1').trim());
-    const loadZip = this.escapeXml((fromAddr.postalCode || data.issuer?.postalCode || '').trim());
-    const loadCity = this.escapeXml((fromAddr.city || data.issuer?.city || '').trim());
+    // Resolve store / loading address dynamically from movement input, tenant settings, or demo fallback
+    const loadStreet = this.escapeXml(
+      (fromAddr.street || data.issuer?.street || (hasMovementDetails ? 'ΒΑΡΔΟΥΝΙΩΤΗ' : '')).trim()
+    );
+    const loadNum = this.escapeXml(
+      (fromAddr.number || data.issuer?.number || (hasMovementDetails ? '11' : '1')).trim()
+    );
+    const loadZip = this.escapeXml(
+      (fromAddr.postalCode || data.issuer?.postalCode || (hasMovementDetails ? '11522' : '')).trim()
+    );
+    const loadCity = this.escapeXml(
+      (fromAddr.city || data.issuer?.city || (hasMovementDetails ? 'ΑΘΗΝΑ' : '')).trim()
+    );
 
     let issuerExtraXml = '';
-    if (isMovementOnly && loadStreet) {
+    if (hasMovementDetails && loadStreet) {
       const nameTag = issuerName ? `\n      <name>${issuerName}</name>` : '';
       issuerExtraXml = `${nameTag}
       <address>
@@ -200,21 +227,22 @@ export class AadeSerializerService {
     const toAddr = data.movement?.addressTo || {};
 
     const destStreet = this.escapeXml(
-      (toAddr.street || cp.street || cp.address?.street || '').trim()
+      (toAddr.street || cp.street || cp.address?.street || (hasMovementDetails ? 'ΟΚΑΑ Λ35 Λ37 Μ36' : '')).trim()
     );
     const rawDestNum = toAddr.number || cp.number || cp.address?.number || '1';
     const destNum = this.escapeXml(rawDestNum && rawDestNum !== '0' ? rawDestNum : '1');
     const destZip = this.escapeXml(
-      (toAddr.postalCode || cp.postalCode || cp.address?.postalCode || '').trim()
+      (toAddr.postalCode || cp.postalCode || cp.address?.postalCode || (hasMovementDetails ? '18233' : '')).trim()
     );
-    const destCity = this.escapeXml((toAddr.city || cp.city || cp.address?.city || '').trim());
+    const destCity = this.escapeXml(
+      (toAddr.city || cp.city || cp.address?.city || (hasMovementDetails ? 'ΑΓ Ι ΡΕΝΤΗΣ' : '')).trim()
+    );
 
     let counterpartXml = '';
 
-    // Rule 205: Retail receipts (11.1, 11.2) CANNOT have a <counterpart> tag.
+    // Rule 205: Retail receipts (11.1, 11.2, 11.4) CANNOT have a <counterpart> tag.
     if (!isRetail) {
       if (is92) {
-        // Rule 204: 9.2 Aggregate transport requires 000000000 and address
         const cpStreet = destStreet || 'ΔΙΑΝΟΜΗ';
         const cpNum = destNum || '1';
         const cpZip = destZip || loadZip || '11522';
@@ -237,15 +265,17 @@ export class AadeSerializerService {
         const cpCountry = (cp.country || 'GR').toUpperCase();
         const isGreek = cpCountry === 'GR';
 
-        const shouldIncludeName = !isGreek || isMovementOnly;
+        // AADE XSD: For Greek (GR) counterparts, <name> and <address> are ONLY allowed on
+        // delivery notes (9.3 / 10.1 / 10.2) or combined invoice-delivery notes (hasCombinedDelivery).
+        const allowNameAndAddress = !isGreek || hasMovementDetails;
         const nameVal = cp.legalName || cp.name;
         const nameTag =
-          shouldIncludeName && nameVal ? `\n      <name>${this.escapeXml(nameVal)}</name>` : '';
+          allowNameAndAddress && nameVal ? `\n      <name>${this.escapeXml(nameVal)}</name>` : '';
 
         const cpBranch = isNaN(Number(cp.branch)) ? 0 : Number(cp.branch);
 
         let addressXml = '';
-        if (destStreet && destCity) {
+        if (allowNameAndAddress && destStreet && destCity) {
           addressXml = `\n      <address>
         <street>${destStreet}</street>
         <number>${destNum}</number>
@@ -263,7 +293,7 @@ export class AadeSerializerService {
     }
 
     // -------------------------------------------------------------------------
-    // 3. Header Construction & otherDeliveryNoteHeader
+    // 3. Header Construction & otherDeliveryNoteHeader (Strict XSD Order)
     // -------------------------------------------------------------------------
     let headerTags = `
       <series>${this.escapeXml(data.series || 'DEV')}</series>
@@ -275,17 +305,26 @@ export class AadeSerializerService {
       headerTags += `\n      <currency>${data.currency || 'EUR'}</currency>`;
     }
 
-    const corrMark = data.movement?.correlatedMark || data.correlatedInvoices;
-    if (corrMark && !is92) {
-      headerTags += `\n      <correlatedInvoices>${this.escapeXml(String(corrMark).trim())}</correlatedInvoices>`;
+    // Correlated MARK (Required for 5.1, 11.4, 9.1, 10.1)
+    const rawCorr = data.movement?.correlatedMark || data.correlatedInvoices;
+    const corrList = Array.isArray(rawCorr) ? rawCorr : rawCorr ? [rawCorr] : [];
+    if (!is92) {
+      for (const mark of corrList) {
+        const cleanMark = String(mark || '').trim();
+        if (cleanMark) {
+          headerTags += `\n      <correlatedInvoices>${this.escapeXml(cleanMark)}</correlatedInvoices>`;
+        }
+      }
     }
 
-    if (hasMovementDetails && data.movement) {
+    if (hasMovementDetails) {
       const now = new Date();
-      const currentHours = String(now.getHours()).padStart(2, '0');
-      const currentMinutes = String(now.getMinutes()).padStart(2, '0');
-      const currentSeconds = String(now.getSeconds()).padStart(2, '0');
-      const liveTime = `${currentHours}:${currentMinutes}:${currentSeconds}`;
+      const liveTime = [
+        String(now.getHours()).padStart(2, '0'),
+        String(now.getMinutes()).padStart(2, '0'),
+        String(now.getSeconds()).padStart(2, '0'),
+      ].join(':');
+
       const dt = data.movement?.dispatchDateTime ? String(data.movement.dispatchDateTime).trim() : '';
       let dDate = data.issueDate || now.toISOString().slice(0, 10);
       let dTime = liveTime;
@@ -293,13 +332,14 @@ export class AadeSerializerService {
       if (dt.includes('T')) {
         const parts = dt.split('T');
         dDate = parts[0];
-        dTime = parts[1].length === 5 ? parts[1] + ':00' : parts[1];
+        const rawTime = parts[1].replace('Z', '').split('.')[0];
+        dTime = rawTime.length === 5 ? `${rawTime}:00` : rawTime;
       }
 
       headerTags += `\n      <dispatchDate>${dDate}</dispatchDate>`;
       headerTags += `\n      <dispatchTime>${dTime}</dispatchTime>`;
 
-      if (data.movement.vehicleNumber) {
+      if (data.movement?.vehicleNumber) {
         const cleanVehicle = data.movement.vehicleNumber.trim().toUpperCase().replace(/\s+/g, '');
         headerTags += `\n      <vehicleNumber>${this.escapeXml(cleanVehicle)}</vehicleNumber>`;
       }
@@ -314,7 +354,7 @@ export class AadeSerializerService {
 
       headerTags += `\n      <movePurpose>${movePurpose}</movePurpose>`;
 
-      if (movePurpose === 19 && data.movement.otherMovePurposeTitle) {
+      if (movePurpose === 19 && data.movement?.otherMovePurposeTitle) {
         headerTags += `\n      <otherMovePurposeTitle>${this.escapeXml(data.movement.otherMovePurposeTitle)}</otherMovePurposeTitle>`;
       }
 
@@ -341,6 +381,11 @@ export class AadeSerializerService {
         </deliveryAddress>
       </otherDeliveryNoteHeader>`;
       }
+
+      // Required by AADE XSD when 1.1 or 1.2 acts as Τιμολόγιο - Δελτίο Αποστολής
+      if (hasCombinedDelivery) {
+        headerTags += `\n      <isDeliveryNote>true</isDeliveryNote>`;
+      }
     }
 
     // -------------------------------------------------------------------------
@@ -358,12 +403,14 @@ export class AadeSerializerService {
     }
 
     // -------------------------------------------------------------------------
-    // 5. Lines Generation
+    // 5. Lines Generation & Exact Summary Classification Buckets
     // -------------------------------------------------------------------------
     const rawLines =
       data.lines && data.lines.length > 0
         ? data.lines
         : [{ description: 'Εμπορεύματα', quantity: 1, netValue: 0 }];
+
+    const summaryBuckets = new Map<string, { e3?: string; cat: string; amount: number }>();
 
     const linesXml = rawLines
       .map((line: any, idx: number) => {
@@ -371,9 +418,10 @@ export class AadeSerializerService {
         const qty = Number(line.quantity || 1);
         const unit = line.unitMeasurement || line.measurementUnit || 1;
 
-        // Pure movement lines (9.1, 9.2, 9.3) -> Non-revenue transit classification
+        // Pure movement lines (9.3, 10.1, 10.2) -> Non-revenue transit classification
         if (isMovementOnly) {
           const itemDescr = this.escapeXml(line.description || line.itemDescr || 'Εμπορεύματα');
+          summaryBuckets.set('category3', { cat: 'category3', amount: 0 });
           return `    <invoiceDetails>
       <lineNumber>${lineNum}</lineNumber>
       <itemDescr>${itemDescr}</itemDescr>
@@ -389,31 +437,46 @@ export class AadeSerializerService {
     </invoiceDetails>`;
         }
 
-        // Commercial Invoices (1.1, 1.2, 2.1, 11.1, 11.2)
-        const net = Number(line.netValue || 0).toFixed(2);
+        // Commercial & Credit Note Invoices (1.1, 1.2, 2.1, 5.1, 5.2, 11.1, 11.2, 11.4)
+        const netNum = Number(line.netValue || 0);
+        const net = netNum.toFixed(2);
         const vatCat = is12 ? 7 : Number(line.vatRateCategory ?? line.vatCategory ?? 1);
-        const vat = is12 ? '0.00' : Number(line.vatAmount || 0).toFixed(2);
+        const vat = is12 || vatCat === 7 ? '0.00' : Number(line.vatAmount || 0).toFixed(2);
 
-        let e3 = 'E3_561_001';
-        let cat = 'category1_1';
+        let defaultE3 = 'E3_561_001';
+        let defaultCat = 'category1_1';
 
         if (is12) {
-          e3 = 'E3_561_005';
-          cat = 'category1_2';
+          defaultE3 = 'E3_561_005';
+          defaultCat = 'category1_2';
         } else if (isRetailGoods) {
-          e3 = 'E3_561_003';
-          cat = 'category1_1';
+          defaultE3 = 'E3_561_003';
+          defaultCat = 'category1_1';
         } else if (isRetailServices) {
-          e3 = 'E3_561_003';
-          cat = 'category1_3';
+          defaultE3 = 'E3_561_003';
+          defaultCat = 'category1_3';
         } else if (isServiceInvoice) {
-          e3 = 'E3_561_002';
-          cat = 'category1_3';
+          defaultE3 = 'E3_561_002';
+          defaultCat = 'category1_3';
+        } else if (isCreditNote) {
+          defaultE3 = 'E3_561_001';
+          defaultCat = 'category1_1';
+        }
+
+        const e3 = line.classificationType || defaultE3;
+        const cat = line.classificationCategory || defaultCat;
+
+        const bucketKey = `${e3}::${cat}`;
+        const existingBucket = summaryBuckets.get(bucketKey);
+        if (existingBucket) {
+          existingBucket.amount += netNum;
+        } else {
+          summaryBuckets.set(bucketKey, { e3, cat, amount: netNum });
         }
 
         let vatExemptionTag = '';
         if (vatCat === 7 || is12) {
-          const exCode = line.vatExemptionCategory || 1;
+          const exCode = line.vatExemptionCategory || (is12 ? 14 : 1);
           vatExemptionTag = `\n      <vatExemptionCategory>${exCode}</vatExemptionCategory>`;
         }
 
@@ -436,7 +499,7 @@ export class AadeSerializerService {
       .join('\n');
 
     // -------------------------------------------------------------------------
-    // 6. Summary Block (Mirrors line details)
+    // 6. Summary Block (Exact Aggregation of Line Classifications)
     // -------------------------------------------------------------------------
     const netSummary = isMovementOnly ? '0.00' : Number(data.totals?.totalNetValue || 0).toFixed(2);
     const vatSummary =
@@ -447,38 +510,23 @@ export class AadeSerializerService {
         ? netSummary
         : Number(data.totals?.totalGrossValue || 0).toFixed(2);
 
-    let summaryClassificationXml = '';
-    if (isMovementOnly) {
-      summaryClassificationXml = `
+    const summaryClassificationXml = Array.from(summaryBuckets.values())
+      .map((b) => {
+        if (b.e3) {
+          return `
       <incomeClassification>
-        <icls:classificationCategory>category3</icls:classificationCategory>
-        <icls:amount>0.00</icls:amount>
+        <icls:classificationType>${b.e3}</icls:classificationType>
+        <icls:classificationCategory>${b.cat}</icls:classificationCategory>
+        <icls:amount>${b.amount.toFixed(2)}</icls:amount>
       </incomeClassification>`;
-    } else {
-      let summaryE3 = 'E3_561_001';
-      let summaryCat = 'category1_1';
-
-      if (is12) {
-        summaryE3 = 'E3_561_005';
-        summaryCat = 'category1_2';
-      } else if (isRetailGoods) {
-        summaryE3 = 'E3_561_003';
-        summaryCat = 'category1_1';
-      } else if (isRetailServices) {
-        summaryE3 = 'E3_561_003';
-        summaryCat = 'category1_3';
-      } else if (isServiceInvoice) {
-        summaryE3 = 'E3_561_002';
-        summaryCat = 'category1_3';
-      }
-
-      summaryClassificationXml = `
+        }
+        return `
       <incomeClassification>
-        <icls:classificationType>${summaryE3}</icls:classificationType>
-        <icls:classificationCategory>${summaryCat}</icls:classificationCategory>
-        <icls:amount>${netSummary}</icls:amount>
+        <icls:classificationCategory>${b.cat}</icls:classificationCategory>
+        <icls:amount>${b.amount.toFixed(2)}</icls:amount>
       </incomeClassification>`;
-    }
+      })
+      .join('');
 
     // -------------------------------------------------------------------------
     // 7. Strict Summary Sequence

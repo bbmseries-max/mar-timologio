@@ -3,6 +3,7 @@ import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { LocalDbService } from './local-db.service';
 import { AuthTenantService } from './auth-tenant.service';
+import { MockMydataEngine } from './mock-mydata.engine';
 import { AadeSerializerService } from './aade-serializer.service';
 
 export interface MyDataResponse {
@@ -11,6 +12,7 @@ export interface MyDataResponse {
   uid?: string;
   qrUrl?: string;
   providerSignature?: string;
+  transmissionChannel?: 'DIRECT_MYDATA' | 'PROVIDER_YPAHES';
   error?: string;
   raw?: string;
 }
@@ -23,15 +25,20 @@ export interface CancelInvoiceResult {
 }
 
 export type FiscalEnvironment = 'production' | 'dev' | 'mock';
+export type TransmissionChannel = 'DIRECT_MYDATA' | 'PROVIDER_YPAHES';
+export type ProviderVendor = 'OXYGEN' | 'IMPACT' | 'EPSILON' | 'SOFTONE' | 'CUSTOM';
 
 @Injectable({ providedIn: 'root' })
 export class MyDataService {
   private readonly http = inject(HttpClient);
   private readonly db = inject(LocalDbService);
   private readonly auth = inject(AuthTenantService);
+  private readonly mockEngine = inject(MockMydataEngine);
   private readonly aadeSerializer = inject(AadeSerializerService);
 
-  private readonly workerUrl = 'https://gsis-lookup.bbmseries.workers.dev/send-invoice';
+  private readonly workerBaseUrl = 'https://gsis-lookup.bbmseries.workers.dev';
+  private readonly workerUrl = `${this.workerBaseUrl}/send-invoice`;
+  private readonly providerWorkerUrl = `${this.workerBaseUrl}/api/provider/transmit`;
 
   private readonly ENV_KEY = 'maranth_fiscal_env';
 
@@ -48,11 +55,10 @@ export class MyDataService {
   public readonly currentEnvironment = signal<FiscalEnvironment>(this.readStoredEnv());
 
   constructor() {
-    // Re-sync from Dexie once IndexedDB & AuthTenantService are ready
     void this.loadTenantEnvironment();
   }
 
- public async setEnvironment(env: FiscalEnvironment): Promise<void> {
+  public async setEnvironment(env: FiscalEnvironment): Promise<void> {
     this.currentEnvironment.set(env);
     try {
       localStorage.setItem(this.ENV_KEY, env);
@@ -109,7 +115,32 @@ export class MyDataService {
   }
 
   /**
-   * Transmits any invoice or transport document (1.1, 1.2, 1.3, 9.1, 9.2, 9.3, etc.) to AADE myDATA.
+   * Resolves whether this document should go via Certified Provider (ΥΠΑΗΕΣ) or Direct AADE myDATA.
+   * Note: EU Intra-Community (1.2) can stay on DIRECT_MYDATA if desired, while domestic 1.1/2.1 use Provider.
+   */
+  private resolveTransmissionChannel(invoice: any, settings: any): TransmissionChannel {
+    const configured =
+      settings?.transmissionChannel ||
+      settings?.fiscalMode ||
+      invoice?.transmissionChannel ||
+      invoice?.fiscalMode ||
+      'DIRECT_MYDATA';
+
+    if (configured !== 'PROVIDER_YPAHES') {
+      return 'DIRECT_MYDATA';
+    }
+
+    const invType = String(invoice?.invoiceType || '').trim();
+    if (invType === '1.2' && settings?.keepEuDirectMyData) {
+      return 'DIRECT_MYDATA';
+    }
+
+    return 'PROVIDER_YPAHES';
+  }
+
+  /**
+   * Transmits any invoice or transport document (1.1, 2.1, 1.2, 9.1, 9.2, 9.3, 11.1, 11.2)
+   * either via Certified Provider (ΥΠΑΗΕΣ) or directly to AADE myDATA.
    */
   public async transmitInvoice(invoice: any): Promise<MyDataResponse> {
     const tenantId = invoice?.tenantId || this.auth.currentTenantId() || 'tenant_minimarket';
@@ -123,12 +154,20 @@ export class MyDataService {
           : 'dev';
 
     this.currentEnvironment.set(fiscalEnv);
+    const channel = this.resolveTransmissionChannel(invoice, settings);
 
-    // 0. OFFLINE SIMULATION MODE (mock) — Local Dexie persistence only, zero AADE network calls
+    // 0. OFFLINE SIMULATION MODE (mock) — Local Dexie persistence only, zero network calls
     if (fiscalEnv === 'mock') {
       const mockMark = `40000${Date.now().toString().slice(-10)}`;
-      const mockUid = `MOCK-${crypto.randomUUID().replace(/-/g, '').substring(0, 16).toUpperCase()}`;
+      const mockUid =
+        channel === 'PROVIDER_YPAHES'
+          ? `PROV-MOCK-${crypto.randomUUID().replace(/-/g, '').substring(0, 12).toUpperCase()}`
+          : `MOCK-${crypto.randomUUID().replace(/-/g, '').substring(0, 16).toUpperCase()}`;
       const mockQrUrl = `https://mydataapidev.aade.gr/TimologioQR/QRInfo?q=${mockMark}`;
+      const mockSignature =
+        channel === 'PROVIDER_YPAHES'
+          ? `SIG-${settings?.providerVendor || 'YPAHES'}-${Date.now().toString(36).toUpperCase()}`
+          : undefined;
 
       if (invoice?.id) {
         await this.db.markInvoiceAsTransmitted(invoice.id, {
@@ -143,17 +182,15 @@ export class MyDataService {
         mark: mockMark,
         uid: mockUid,
         qrUrl: mockQrUrl,
+        providerSignature: mockSignature,
+        transmissionChannel: channel,
         raw: `<ResponseDoc><response><statusCode>Success</statusCode><invoiceMark>${mockMark}</invoiceMark><invoiceUid>${mockUid}</invoiceUid></response></ResponseDoc>`,
       };
     }
 
     const isProd = fiscalEnv === 'production';
-
     let issuerAfm = settings?.afm ? String(settings.afm).replace(/\D/g, '').trim() : '';
-    const userId = (settings?.aadeUserId || '').trim();
-    const subKey = (settings?.aadeSubscriptionKey || '').trim();
 
-    // In Sandbox (dev) mode, Cloudflare Worker auto-injects SANDBOX_AADE_USER_ID / SUB_KEY / ISSUER_AFM
     if (!isProd) {
       issuerAfm = issuerAfm || '067424104';
     }
@@ -162,13 +199,20 @@ export class MyDataService {
       throw new Error(`Δεν έχει ρυθμιστεί Α.Φ.Μ. εκδότη για το tenant: ${tenantId}. Ελέγξτε τις Ρυθμίσεις.`);
     }
 
+    // 1. CERTIFIED PROVIDER (ΥΠΑΗΕΣ) CHANNEL
+    if (channel === 'PROVIDER_YPAHES') {
+      return this.transmitViaProvider(invoice, issuerAfm, tenantId, fiscalEnv, settings);
+    }
+
+    // 2. DIRECT AADE myDATA CHANNEL
+    const userId = (settings?.aadeUserId || '').trim();
+    const subKey = (settings?.aadeSubscriptionKey || '').trim();
+
     if (isProd && (!userId || !subKey)) {
       throw new Error(`Λείπουν τα παραγωγικά διαπιστευτήρια myDATA (User ID ή Subscription Key) για το tenant: ${tenantId}.`);
     }
 
-    // 2. Delegate XML generation to serializer
     const xmlPayload = this.aadeSerializer.serializeToXml(invoice, issuerAfm, settings);
-
     if (!xmlPayload || !xmlPayload.trim()) {
       throw new Error('Αποτυχία δημιουργίας XML παραστατικού (κενό payload).');
     }
@@ -199,7 +243,6 @@ export class MyDataService {
       let isSuccess = Boolean(res.success && parsedMark);
       let errorMessage = res.error;
 
-      // 3. Parse XML response doc from AADE
       const rawXml = res.raw || res.rawXmlResponse;
       if (rawXml) {
         try {
@@ -241,11 +284,11 @@ export class MyDataService {
         uid: parsedUid,
         qrUrl: parsedQrUrl,
         providerSignature: res.providerSignature,
+        transmissionChannel: 'DIRECT_MYDATA',
         error: errorMessage,
         raw: rawXml,
       };
 
-      // 4. Update and persist invoice record in Dexie upon success
       if (finalResponse.success && finalResponse.mark && invoice?.id) {
         await this.db.markInvoiceAsTransmitted(invoice.id, {
           mark: finalResponse.mark,
@@ -260,22 +303,124 @@ export class MyDataService {
       const networkMsg = httpErr?.error?.error || httpErr?.message || 'Αποτυχία επικοινωνίας με την υπηρεσία myDATA.';
       return {
         success: false,
+        transmissionChannel: 'DIRECT_MYDATA',
         error: networkMsg,
       };
     }
   }
 
   /**
-   * Cancels a previously submitted invoice using its MARK.
+   * Routes an invoice through the Cloudflare Worker Provider Adapter (ΥΠΑΗΕΣ).
+   * Sends both normalized invoice JSON and AADE XML so any Greek provider adapter can map it.
+   */
+  private async transmitViaProvider(
+    invoice: any,
+    issuerAfm: string,
+    tenantId: string,
+    fiscalEnv: FiscalEnvironment,
+    settings: any
+  ): Promise<MyDataResponse> {
+    const providerVendor: ProviderVendor = settings?.providerVendor || 'OXYGEN';
+    const providerApiKey = (settings?.providerApiKey || '').trim();
+    const providerApiSecret = (settings?.providerApiSecret || '').trim();
+    const providerEndpointUrl = (settings?.providerEndpointUrl || '').trim();
+
+    if (!providerApiKey) {
+      return {
+        success: false,
+        transmissionChannel: 'PROVIDER_YPAHES',
+        error: 'Λείπει το API Key / Token του Παρόχου (ΥΠΑΗΕΣ). Ελέγξτε τις Ρυθμίσεις.',
+      };
+    }
+
+    // Generate standard AADE XML as fallback/reference payload for XML-based providers
+    let xmlPayload = '';
+    try {
+      xmlPayload = this.aadeSerializer.serializeToXml(invoice, issuerAfm, settings);
+    } catch {}
+
+    const envelope = {
+      action: 'IssueProviderInvoice',
+      tenantId,
+      invoice,
+      xml: xmlPayload,
+      providerConfig: {
+        vendor: providerVendor,
+        environment: fiscalEnv,
+        apiKey: providerApiKey,
+        clientId: providerApiSecret,
+        endpointUrl: providerEndpointUrl,
+      },
+    };
+
+    const headers = new HttpHeaders({
+      'Content-Type': 'application/json',
+      'x-tenant-id': tenantId,
+      'x-fiscal-env': fiscalEnv,
+    });
+
+    try {
+      const res = await firstValueFrom(
+        this.http.post<any>(this.providerWorkerUrl, envelope, { headers })
+      );
+
+      const mark = res?.mark ? String(res.mark).trim() : undefined;
+      const uid = res?.uid ? String(res.uid).trim() : undefined;
+      const qrUrl = res?.qrUrl ? String(res.qrUrl).trim() : undefined;
+      const providerSignature = res?.providerSignature ? String(res.providerSignature).trim() : undefined;
+      const isSuccess = Boolean(res?.success && (mark || uid));
+
+      if (isSuccess && invoice?.id) {
+        await this.db.markInvoiceAsTransmitted(invoice.id, {
+          mark: mark || '',
+          uid: uid || '',
+          qrUrl,
+        });
+      }
+
+      return {
+        success: isSuccess,
+        mark,
+        uid,
+        qrUrl,
+        providerSignature,
+        transmissionChannel: 'PROVIDER_YPAHES',
+        error: isSuccess ? undefined : (res?.error || `Απόρριψη από Πάροχο (${providerVendor}).`),
+        raw: typeof res?.raw === 'string' ? res.raw : JSON.stringify(res || {}),
+      };
+    } catch (httpErr: any) {
+      console.error(`❌ [Provider ${providerVendor}] HTTP Transmission Error:`, httpErr);
+      return {
+        success: false,
+        transmissionChannel: 'PROVIDER_YPAHES',
+        error: httpErr?.error?.error || httpErr?.message || `Αποτυχία επικοινωνίας με τον Πάροχο (${providerVendor}).`,
+      };
+    }
+  }
+
+  /**
+   * Cancels a previously submitted invoice using its MARK (or Provider UID).
    */
   public async cancelInvoice(
     invoiceOrMark: any,
     tenantSettings?: any
   ): Promise<CancelInvoiceResult> {
-    const mark = typeof invoiceOrMark === 'string' ? invoiceOrMark : invoiceOrMark?.mark;
+    const isObj = typeof invoiceOrMark === 'object' && invoiceOrMark !== null;
+    const mark = isObj ? invoiceOrMark?.mark : invoiceOrMark;
+    const uid = isObj ? invoiceOrMark?.uid : undefined;
 
-    if (!mark) {
-      throw new Error('Δεν βρέθηκε MARK στο επιλεγμένο παραστατικό.');
+    if (!mark && !uid) {
+      throw new Error('Δεν βρέθηκε MARK ή UID στο επιλεγμένο παραστατικό.');
+    }
+
+    const cleanMark = String(mark || '').trim();
+
+    if (cleanMark && this.mockEngine.isSimulatedMark(cleanMark)) {
+      const sim = await this.mockEngine.simulateCancelInvoice(cleanMark);
+      return {
+        success: true,
+        cancellationMark: sim.cancellationMark,
+      };
     }
 
     const tenantId = this.auth.currentTenantId() || 'tenant_minimarket';
@@ -288,7 +433,6 @@ export class MyDataService {
           ? 'mock'
           : 'dev';
 
-    // Offline simulation cancellation
     if (fiscalEnv === 'mock') {
       return {
         success: true,
@@ -296,6 +440,56 @@ export class MyDataService {
       };
     }
 
+    const channel = this.resolveTransmissionChannel(isObj ? invoiceOrMark : {}, settings);
+
+    // 1. CERTIFIED PROVIDER (ΥΠΑΗΕΣ) CANCELLATION
+    if (channel === 'PROVIDER_YPAHES') {
+      try {
+        const res: any = await firstValueFrom(
+          this.http.post(
+            this.providerWorkerUrl,
+            {
+              action: 'CancelProviderInvoice',
+              tenantId,
+              mark: mark ? String(mark).trim() : '',
+              uid: uid ? String(uid).trim() : '',
+              providerConfig: {
+                vendor: settings?.providerVendor || 'OXYGEN',
+                environment: fiscalEnv,
+                apiKey: (settings?.providerApiKey || '').trim(),
+                clientId: (settings?.providerApiSecret || '').trim(),
+                endpointUrl: (settings?.providerEndpointUrl || '').trim(),
+              },
+            },
+            {
+              headers: new HttpHeaders({
+                'Content-Type': 'application/json',
+                'x-tenant-id': tenantId,
+                'x-fiscal-env': fiscalEnv,
+              }),
+            }
+          )
+        );
+
+        if (res?.success) {
+          return {
+            success: true,
+            cancellationMark: res.cancellationMark || `CANCELLED-${mark || uid}`,
+          };
+        }
+        return {
+          success: false,
+          errors: [res?.error || 'Απόρριψη ακύρωσης από τον Πάροχο (ΥΠΑΗΕΣ).'],
+        };
+      } catch (err: any) {
+        return {
+          success: false,
+          errors: [err?.error?.error || err?.message || 'Αποτυχία δικτύου κατά την ακύρωση στον Πάροχο.'],
+        };
+      }
+    }
+
+    // 2. DIRECT AADE myDATA CANCELLATION
     const isProd = fiscalEnv === 'production';
     const userId = (settings?.aadeUserId || '').trim();
     const subscriptionKey = (settings?.aadeSubscriptionKey || '').trim();
@@ -312,7 +506,6 @@ export class MyDataService {
       : 'https://mydataapidev.aade.gr';
 
     const targetEndpoint = `${baseUrl}/CancelInvoice?mark=${encodeURIComponent(mark.trim())}`;
-
 
     const envelope = {
       action: 'CancelInvoice',
@@ -360,7 +553,6 @@ export class MyDataService {
         return `${code ? `[${code}] ` : ''}${msg}`.trim();
       });
 
-      // Code 251: AADE already cancelled this MARK on an earlier request — reconcile locally as success
       if (errorCodes.includes('251')) {
         return {
           success: true,
@@ -380,6 +572,5 @@ export class MyDataService {
         errors: [err?.error?.error || err?.message || 'Αποτυχία δικτύου κατά την κλήση ακύρωσης.'],
       };
     }
-  
-}
+  }
 }

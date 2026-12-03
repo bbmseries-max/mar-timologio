@@ -145,23 +145,72 @@ export class InvoicePrintComponent {
 
   public getDocTitle(type?: string): string {
     switch (String(type || '').trim()) {
-      case '1.1': return 'ΤΙΜΟΛΟΓΙΟ ΠΩΛΗΣΗΣ';
-      case '1.2': return 'ΤΙΜΟΛΟΓΙΟ ΠΩΛΗΣΗΣ / ΕΝΔΟΚΟΙΝΟΤΙΚΕΣ';
-      case '2.1': return 'ΤΙΜΟΛΟΓΙΟ ΠΑΡΟΧΗΣ ΥΠΗΡΕΣΙΩΝ';
-      case '8.1': return 'ΕΝΔΟΚΟΙΝΟΤΙΚΗ ΠΑΡΟΧΗ ΥΠΗΡΕΣΙΩΝ';
-      case '9.1': return 'ΣΥΣΧΕΤΙΖΟΜΕΝΟ ΔΕΛΤΙΟ ΑΠΟΣΤΟΛΗΣ';
-      case '9.2': return 'ΣΥΓΚΕΝΤΡΩΤΙΚΟ ΔΕΛΤΙΟ ΔΙΑΚΙΝΗΣΗΣ';
-      case '9.3': return 'ΑΥΤΟΝΟΜΟ ΔΕΛΤΙΟ ΑΠΟΣΤΟΛΗΣ';
-      case '11.1': return 'ΑΠΟΔΕΙΞΗ ΛΙΑΝΙΚΗΣ';
-      case '11.2': return 'ΑΠΟΔΕΙΞΗ ΠΑΡΟΧΗΣ ΥΠΗΡΕΣΙΩΝ';
-      default: return 'ΠΑΡΑΣΤΑΤΙΚΟ';
+      case '1.1':
+        return this.invoice()?.movement?.isDeliveryNote
+          ? 'ΤΙΜΟΛΟΓΙΟ ΠΩΛΗΣΗΣ – ΔΕΛΤΙΟ ΑΠΟΣΤΟΛΗΣ'
+          : 'ΤΙΜΟΛΟΓΙΟ ΠΩΛΗΣΗΣ';
+      case '1.2':
+        return 'ΤΙΜΟΛΟΓΙΟ ΠΩΛΗΣΗΣ / ΕΝΔΟΚΟΙΝΟΤΙΚΕΣ';
+      case '1.3':
+        return 'ΤΙΜΟΛΟΓΙΟ ΠΩΛΗΣΗΣ / ΕΞΑΓΩΓΕΣ';
+      case '2.1':
+        return 'ΤΙΜΟΛΟΓΙΟ ΠΑΡΟΧΗΣ ΥΠΗΡΕΣΙΩΝ';
+      case '5.1':
+        return 'ΠΙΣΤΩΤΙΚΟ ΤΙΜΟΛΟΓΙΟ (ΣΥΣΧΕΤΙΖΟΜΕΝΟ)';
+      case '5.2':
+        return 'ΠΙΣΤΩΤΙΚΟ ΤΙΜΟΛΟΓΙΟ';
+      case '8.1':
+        return 'ΕΝΔΟΚΟΙΝΟΤΙΚΗ ΠΑΡΟΧΗ ΥΠΗΡΕΣΙΩΝ';
+      case '9.1':
+        return 'ΣΥΣΧΕΤΙΖΟΜΕΝΟ ΔΕΛΤΙΟ ΑΠΟΣΤΟΛΗΣ';
+      case '9.2':
+        return 'ΣΥΓΚΕΝΤΡΩΤΙΚΟ ΔΕΛΤΙΟ ΔΙΑΚΙΝΗΣΗΣ';
+      case '9.3':
+        return 'ΔΕΛΤΙΟ ΑΠΟΣΤΟΛΗΣ';
+      case '10.1':
+        return 'ΔΕΛΤΙΟ ΠΟΣΟΤΙΚΗΣ ΠΑΡΑΛΑΒΗΣ (ΣΥΣΧΕΤΙΖΟΜΕΝΟ)';
+      case '10.2':
+        return 'ΔΕΛΤΙΟ ΠΟΣΟΤΙΚΗΣ ΠΑΡΑΛΑΒΗΣ';
+      case '11.1':
+        return 'ΑΠΟΔΕΙΞΗ ΛΙΑΝΙΚΗΣ ΠΩΛΗΣΗΣ';
+      case '11.2':
+        return 'ΑΠΟΔΕΙΞΗ ΠΑΡΟΧΗΣ ΥΠΗΡΕΣΙΩΝ';
+      case '11.4':
+        return 'ΠΙΣΤΩΤΙΚΟ ΣΤΟΙΧΕΙΟ ΛΙΑΝΙΚΗΣ';
+      default:
+        return 'ΠΑΡΑΣΤΑΤΙΚΟ';
     }
   }
 
   public isDispatch(): boolean {
-  const t = String(this.invoice()?.invoiceType || '').trim();
-  return t === '9.1' || t === '9.2' || t === '9.3';
-}
+    const t = String(this.invoice()?.invoiceType || '').trim();
+    return ['9.1', '9.2', '9.3', '10.1', '10.2'].includes(t);
+  }
+
+  public getPurposeLabel(purposeCode?: string | number): string {
+    switch (String(purposeCode)) {
+      case '1':
+        return 'Πώληση';
+      case '2':
+        return 'Πώληση για λογαριασμό τρίτων';
+      case '3':
+        return 'Δειγματισμός';
+      case '4':
+        return 'Έκθεση';
+      case '5':
+        return 'Επιστροφή';
+      case '6':
+        return 'Φύλαξη';
+      case '7':
+        return 'Επεξεργασία / Συναρμολόγηση';
+      case '8':
+        return 'Μεταξύ εγκαταστάσεων οντότητας';
+      case '19':
+        return 'Λοιπές Διακινήσεις';
+      default:
+        return 'Διακίνηση';
+    }
+  }
 
   public isRetailDoc(type?: string): boolean {
     const t = type || this.invoice()?.invoiceType;
@@ -176,18 +225,6 @@ export class InvoicePrintComponent {
     const postalCode = addr.postalCode || '';
     const city = addr.city || '';
     return [street, number, postalCode, city].filter(Boolean).join(' ').trim();
-  }
-
-  public getPurposeLabel(purposeCode?: string | number): string {
-    switch (String(purposeCode)) {
-      case '1': return 'Πώληση';
-      case '2': return 'Δειγματισμός';
-      case '3': return 'Έκθεση';
-      case '4': return 'Επιστροφή';
-      case '5': return 'Επεξεργασία';
-      case '8': return 'Διακίνηση προς Διάθεση / Ενδοδιακίνηση';
-      default: return 'Διακίνηση';
-    }
   }
 
   public getUnitLabel(unit: string | number | undefined, _type?: string): string {

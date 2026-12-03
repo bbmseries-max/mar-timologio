@@ -5,8 +5,9 @@ import { LocalDbService } from '@core/services/local-db.service';
 import { AuthTenantService } from '@core/services/auth-tenant.service';
 import { MyDataService } from '@core/services/mydata.service';
 import { SubscriptionTier, FiscalEnvironment, SubscriptionStatus } from '@core/models/tenant.models';
-
-@Component({
+import { FiscalTransmissionMode } from '@core/models/database.models';
+  
+  @Component({
   selector: 'maranth-settings',
   standalone: true,
   imports: [CommonModule, ReactiveFormsModule],
@@ -470,6 +471,73 @@ import { SubscriptionTier, FiscalEnvironment, SubscriptionStatus } from '@core/m
   </button>
 </div>
           </div>
+          <!-- Transmission Channel Switch: Direct myDATA vs Certified Provider (ΥΠΑΗΕΣ) -->
+<div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+    <div>
+      <span class="block font-bold text-slate-900">Κανάλι Διαβίβασης Παραστατικών</span>
+      <span class="text-[11px] text-slate-500">
+        Έως 31/01/2027 επιτρέπεται η απευθείας σύνδεση myDATA. Από 01/02/2027 τα B2B (1.1 &amp; 2.1) απαιτούν Πάροχο (ΥΠΑΗΕΣ).
+      </span>
+    </div>
+
+    <div class="inline-flex rounded-xl border border-slate-200 p-1 bg-white self-start">
+      <button
+        type="button"
+        (click)="form.patchValue({ transmissionChannel: 'PROVIDER_YPAHES', fiscalMode: 'PROVIDER_YPAHES' })"
+        [class]="(form.get('transmissionChannel')?.value || 'DIRECT_MYDATA') === 'DIRECT_MYDATA'
+          ? 'px-3 py-1.5 text-xs font-bold rounded-lg bg-slate-900 text-white shadow-2xs transition cursor-pointer'
+          : 'px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 transition cursor-pointer'">
+        Απευθείας AADE myDATA
+      </button>
+      <button
+        type="button"
+        (click)="form.patchValue({ transmissionChannel: 'PROVIDER_YPAHES', fiscalMode: 'PROVIDER_YPAHES' })"
+        [class]="form.get('transmissionChannel')?.value === 'PROVIDER_YPAHES'
+          ? 'px-3 py-1.5 text-xs font-bold rounded-lg bg-indigo-600 text-white shadow-2xs transition cursor-pointer'
+          : 'px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 transition cursor-pointer'">
+        🛡️ Πάροχος (ΥΠΑΗΕΣ)
+      </button>
+    </div>
+  </div>
+
+  @if (form.get('transmissionChannel')?.value === 'PROVIDER_YPAHES') {
+    <div class="pt-3 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div>
+        <label class="block font-semibold text-slate-700 mb-1">Πάροχος ΥΠΑΗΕΣ</label>
+        <select
+          formControlName="providerVendor"
+          class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 font-semibold text-slate-900 focus:ring-2 focus:ring-indigo-500"
+        >
+          <option value="OXYGEN">Oxygen Pelatologio API</option>
+          <option value="IMPACT">Impact / SoftOne Einvoicing</option>
+          <option value="EPSILON">Epsilon Smart / Digital</option>
+          <option value="CUSTOM">Άλλος Πάροχος (Custom API)</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="block font-semibold text-slate-700 mb-1">Provider API Key / Token *</label>
+        <input
+          type="password"
+          formControlName="providerApiKey"
+          class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 font-mono font-medium focus:ring-2 focus:ring-indigo-500"
+          placeholder="Bearer / API Token"
+        />
+      </div>
+
+      <div>
+        <label class="block font-semibold text-slate-700 mb-1">API Secret / Company ID</label>
+        <input
+          type="password"
+          formControlName="providerApiSecret"
+          class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 font-mono font-medium focus:ring-2 focus:ring-indigo-500"
+          placeholder="Προαιρετικό ανά Πάροχο"
+        />
+      </div>
+    </div>
+  }
+</div>
         </div>
 
         <!-- Section 4: GSIS Registry Credentials (Ειδικοί Κωδικοί) -->
@@ -597,6 +665,10 @@ export class SettingsComponent implements OnInit {
     this.cdr.markForCheck();
   }
 
+  private toFiscalMode(channel?: string | null): FiscalTransmissionMode {
+    return channel === 'PROVIDER_YPAHES' ? 'PROVIDER_YPAHES' : 'DIRECT_AADE';
+  }
+
   public cancelDemoWarning(): void {
     this.showDemoWarningModal.set(false);
   }
@@ -626,6 +698,12 @@ export class SettingsComponent implements OnInit {
     defaultSeries: ['A'],
     aadeUserId: [''],
     aadeSubscriptionKey: [''],
+    transmissionChannel: ['DIRECT_MYDATA' as 'DIRECT_MYDATA' | 'PROVIDER_YPAHES'],
+    fiscalMode: ['DIRECT_MYDATA' as string],
+    providerVendor: ['OXYGEN' as 'OXYGEN' | 'IMPACT' | 'EPSILON' | 'SOFTONE' | 'CUSTOM'],
+    providerApiKey: [''],
+    providerApiSecret: [''],
+    providerEndpointUrl: [''],
     isProduction: [false],
     fiscalEnvironment: ['dev' as FiscalEnvironment],
     gsisUsername: [''],
@@ -687,6 +765,13 @@ export class SettingsComponent implements OnInit {
         defaultSeries: saved.defaultSeries ?? 'A',
         aadeUserId: saved.aadeUserId ?? '',
         aadeSubscriptionKey: saved.aadeSubscriptionKey ?? '',
+        transmissionChannel:
+          saved.transmissionChannel ?? (saved.fiscalMode === 'PROVIDER_YPAHES' ? 'PROVIDER_YPAHES' : 'DIRECT_MYDATA'),
+        fiscalMode: this.toFiscalMode(saved.transmissionChannel ?? saved.fiscalMode),
+        providerVendor: saved.providerVendor ?? 'OXYGEN',
+        providerApiKey: saved.providerApiKey ?? '',
+        providerApiSecret: saved.providerApiSecret ?? '',
+        providerEndpointUrl: saved.providerEndpointUrl ?? '',
         fiscalEnvironment: savedEnv,
         isProduction: isProd,
         gsisUsername: saved.gsisUsername ?? '',
@@ -763,6 +848,11 @@ export class SettingsComponent implements OnInit {
         defaultSeries: val.defaultSeries || 'A',
         aadeUserId: (val.aadeUserId || '').trim(),
         aadeSubscriptionKey: (val.aadeSubscriptionKey || '').trim(),
+        transmissionChannel: val.transmissionChannel ?? 'DIRECT_MYDATA',
+        fiscalMode: this.toFiscalMode(val.transmissionChannel),
+        providerVendor: val.providerVendor ?? 'OXYGEN',
+        providerApiSecret: (val.providerApiSecret || '').trim(),
+        providerEndpointUrl: (val.providerEndpointUrl || '').trim(),
         fiscalEnvironment: resolvedEnv,
         isProduction: isProdFlag,
         gsisUsername: (val.gsisUsername || '').trim(),

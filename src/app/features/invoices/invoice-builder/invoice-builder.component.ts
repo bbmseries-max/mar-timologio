@@ -46,6 +46,9 @@ import { ContractAgreementComponent, ContractCustomerData } from '../../contract
 import { InvoicePrintComponent, PrintableInvoiceData } from '../invoice-print/invoice-print.component';
 import { ExternalDocumentHandover } from '@core/models/handover.model';
 
+const PURE_DISPATCH_TYPES = ['9.1', '9.2', '9.3', '10.1', '10.2'];
+const RETAIL_TYPES = ['11.1', '11.2', '11.4'];
+
 @Component({
   selector: 'maranth-invoice-builder',
   standalone: true,
@@ -99,12 +102,12 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
 
   public get isMovementDocument(): boolean {
     const type = this.currentDocType;
-    return type === '9.1' || type === '9.2' || type === '9.3' || type === '1.2';
+    const isCombinedDelivery = Boolean(this.invoiceForm?.get('movement.isDeliveryNote')?.value);
+    return PURE_DISPATCH_TYPES.includes(type) || type === '1.2' || isCombinedDelivery;
   }
 
   public get isPureDispatch(): boolean {
-    const type = this.currentDocType;
-    return type === '9.1' || type === '9.2' || type === '9.3';
+    return PURE_DISPATCH_TYPES.includes(this.currentDocType);
   }
 
   public readonly computedTotals = computed(() => {
@@ -154,6 +157,18 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
     };
   });
 
+  public totalNet(): number {
+    return this.computedTotals().totalNetValue;
+  }
+
+  public totalVat(): number {
+    return this.computedTotals().totalVatAmount;
+  }
+
+  public totalGross(): number {
+    return this.computedTotals().totalGrossValue;
+  }
+
   public readonly selectedCustomerForContract = signal<ContractCustomerData | null>(null);
   public readonly showPrintModal = signal<boolean>(false);
   public readonly printableData = signal<PrintableInvoiceData | null>(null);
@@ -181,6 +196,7 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
       city: [''],
     }),
     movement: this.fb.group({
+      isDeliveryNote: [false],
       vehicleNumber: [''],
       movePurpose: [1, Validators.required],
       correlatedMark: [''],
@@ -206,8 +222,12 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
     }),
   });
 
-  private get currentDocType(): string {
+  public get currentDocType(): string {
     return String(this.invoiceForm?.get('invoiceType')?.value ?? '').trim();
+  }
+
+  public grandTotal(): number {
+    return this.computedTotals().totalGrossValue;
   }
 
   get customerAfmValue(): string {
@@ -247,9 +267,10 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
           series: docType === '9.3' ? 'ΔΑ' : this.invoiceForm.get('series')?.value || 'A',
         });
 
-        if (docType === '9.3') {
-          const m = handover.movement || {};
+        if (PURE_DISPATCH_TYPES.includes(docType)) {
+          const m: any = handover.movement || {};
           this.invoiceForm.get('movement')?.patchValue({
+            isDeliveryNote: Boolean(m.isDeliveryNote),
             vehicleNumber: m.vehicleNumber ?? null,
             movePurpose: m.movePurpose ?? 1,
             correlatedMark: m.correlatedMark ?? null,
@@ -386,11 +407,11 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
     if (currentTenantId) {
       const myBusiness: any = await this.db.getSettings(currentTenantId);
       if (myBusiness) {
-  tenantDefaultSeries = myBusiness.defaultSeries || 'Α';
-  if (myBusiness.defaultNotes && !this.invoiceForm.get('notes')?.value) {
-    this.invoiceForm.patchValue({ notes: myBusiness.defaultNotes }, { emitEvent: false });
-  }
-}
+        tenantDefaultSeries = myBusiness.defaultSeries || 'Α';
+        if (myBusiness.defaultNotes && !this.invoiceForm.get('notes')?.value) {
+          this.invoiceForm.patchValue({ notes: myBusiness.defaultNotes }, { emitEvent: false });
+        }
+      }
     }
 
     const targetDraftId =
@@ -432,7 +453,7 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
     this.updateCustomerValidation(activeType);
 
     if (!isRestoredDraft) {
-      if (['9.1', '9.2', '9.3', '1.2'].includes(activeType)) {
+      if (this.isMovementDocument) {
         await this.populateIssuerLoadingAddress();
       }
       await this.updateNextDocumentNumber();
@@ -448,16 +469,31 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
       });
 
     this.invoiceForm
+      .get('movement.isDeliveryNote')
+      ?.valueChanges.pipe(takeUntil(this.destroy$))
+      .subscribe(async (checked) => {
+        const docType = this.currentDocType;
+        this.updateMovementDocState(docType);
+        if (checked) {
+          await this.populateIssuerLoadingAddress();
+        }
+      });
+
+    this.invoiceForm
       .get('invoiceType')
       ?.valueChanges.pipe(takeUntil(this.destroy$))
       .subscribe(async (type) => {
         const docType: string = type ?? '';
 
+        if (docType !== '1.1' && docType !== '1.2') {
+          this.invoiceForm.get('movement.isDeliveryNote')?.setValue(false, { emitEvent: false });
+        }
+
         await this.handleInvoiceTypeDefaults(docType);
         this.updateMovementDocState(docType);
         this.updateCustomerValidation(docType);
 
-        if (['9.1', '9.2', '9.3', '1.2'].includes(docType)) {
+        if (this.isMovementDocument) {
           await this.populateIssuerLoadingAddress();
         }
         await this.updateNextDocumentNumber();
@@ -480,13 +516,12 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
 
     let s: any = null;
     try {
-      if (currentTenantId && typeof this.db.getSettingsForTenant === 'function') {
-        s = await this.db.getSettingsForTenant(currentTenantId);
+      if (currentTenantId && typeof (this.db as any).getSettingsForTenant === 'function') {
+        s = await (this.db as any).getSettingsForTenant(currentTenantId);
       }
       if (!s && currentTenantId) {
         s = await this.db.getSettings(currentTenantId);
       }
-      // Fallback: match by AFM or first saved settings record in Dexie
       if (!s?.street) {
         const all = await this.db.settings.toArray();
         s =
@@ -554,8 +589,10 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
         tenantId,
         series,
         documentNumber: nextDocNum,
-        customerAfm: formVal.customer?.afm || '',
-        customerName: formVal.customer?.legalName || '',
+        customerAfm: RETAIL_TYPES.includes(formVal.invoiceType) ? '' : formVal.customer?.afm || '',
+        customerName: RETAIL_TYPES.includes(formVal.invoiceType)
+          ? 'Πελάτης Λιανικής'
+          : formVal.customer?.legalName || '',
         totalNet: this.computedTotals().totalNetValue,
         totalVat: this.computedTotals().totalVatAmount,
         totalGross: this.computedTotals().totalGrossValue,
@@ -598,6 +635,7 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
     const formVal: any = this.invoiceForm.getRawValue();
     const totals = this.computedTotals();
     const custRaw: any = formVal.customer || {};
+    const isRetail = RETAIL_TYPES.includes(formVal.invoiceType || '');
 
     const printablePayload: any = {
       series: formVal.series || 'DEV',
@@ -623,19 +661,28 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
         logoUrl: settings?.logoUrl || '',
         bankAccounts: settings?.bankAccounts || [],
       },
-      customer: {
-        id: custRaw?.id || 'cust-1',
-        legalName: custRaw.legalName || '—',
-        afm: custRaw.afm || '—',
-        doy: custRaw.doy || '—',
-        email: custRaw.email || '',
-        address: {
-          street: custRaw.street || '',
-          number: custRaw.number || '',
-          postalCode: custRaw.postalCode || '',
-          city: custRaw.city || '',
-        },
-      },
+      customer: isRetail
+        ? {
+            id: 'retail',
+            legalName: 'Πελάτης Λιανικής',
+            afm: '—',
+            doy: '—',
+            email: '',
+            address: { street: '', number: '', postalCode: '', city: '' },
+          }
+        : {
+            id: custRaw?.id || 'cust-1',
+            legalName: custRaw.legalName || '—',
+            afm: custRaw.afm || '—',
+            doy: custRaw.doy || '—',
+            email: custRaw.email || '',
+            address: {
+              street: custRaw.street || '',
+              number: custRaw.number || '',
+              postalCode: custRaw.postalCode || '',
+              city: custRaw.city || '',
+            },
+          },
       notes: (formVal.notes || settings?.defaultNotes || '').trim(),
       previousBalance:
         formVal.previousBalance !== null && formVal.previousBalance !== ''
@@ -700,7 +747,7 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
       this.linesArray.clear();
       if (Array.isArray(payload.lines) && payload.lines.length > 0) {
         const currentType = String(payload.invoiceType ?? payload.documentType ?? '').trim();
-        const isDeltio = currentType === '9.1' || currentType === '9.2' || currentType === '9.3';
+        const isDeltio = PURE_DISPATCH_TYPES.includes(currentType);
 
         for (const l of payload.lines) {
           this.linesArray.push(
@@ -826,7 +873,7 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
         series: 'ΕΠΙΣΤΡ',
         movement: {
           vehicleNumber: '',
-          movePurpose: 6,
+          movePurpose: 5,
           dispatchDateTime: new Date().toISOString().substring(0, 16),
         },
       },
@@ -970,13 +1017,21 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
   }
 
   private updateMovementDocState(type: string | null | undefined): void {
-    const isMov = ['9.1', '9.2', '9.3', '1.2'].includes(String(type || ''));
+    const docType = String(type || '');
+    const isPureMov = PURE_DISPATCH_TYPES.includes(docType);
+    const isCombined = Boolean(this.invoiceForm.get('movement.isDeliveryNote')?.value);
+    const isMov = isPureMov || docType === '1.2' || isCombined;
+
     const movementCtrl = this.invoiceForm.get('movement');
     const vehicleCtrl = this.invoiceForm.get('movement.vehicleNumber');
 
     if (isMov) {
       movementCtrl?.enable({ emitEvent: false });
-      vehicleCtrl?.setValidators([Validators.required]);
+      if (isPureMov) {
+        vehicleCtrl?.setValidators([Validators.required]);
+      } else {
+        vehicleCtrl?.clearValidators();
+      }
     } else {
       movementCtrl?.disable({ emitEvent: false });
       vehicleCtrl?.clearValidators();
@@ -1026,6 +1081,7 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
     const mergedCorrelatedMark = String(
       formVal.correlatedMark || formVal.movement?.correlatedMark || ''
     ).trim();
+    const isRetail = RETAIL_TYPES.includes(formVal.invoiceType || '');
 
     const record: LocalInvoiceRecord = {
       id: this.currentDraftId() || crypto.randomUUID(),
@@ -1034,8 +1090,8 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
       documentNumber: Number(formVal.documentNumber) || 1,
       issueDate: formVal.issueDate || new Date().toISOString().substring(0, 10),
       invoiceType: formVal.invoiceType || '1.1',
-      customerAfm: formVal.customer?.afm || '',
-      customerName: formVal.customer?.legalName || '',
+      customerAfm: isRetail ? '' : formVal.customer?.afm || '',
+      customerName: isRetail ? 'Πελάτης Λιανικής' : formVal.customer?.legalName || '',
       totalNet: totals.totalNetValue,
       totalVat: totals.totalVatAmount,
       totalGross: totals.totalGrossValue,
@@ -1082,6 +1138,7 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
         city: '',
       },
       movement: {
+        isDeliveryNote: false,
         vehicleNumber: '',
         movePurpose: 1,
         correlatedMark: '',
@@ -1413,6 +1470,7 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
       const tenantId = this.auth.currentTenantId() || 'tenant_minimarket';
       const cleanSeries = (invoice.series || 'DEV').trim().toUpperCase();
       const cleanDocNum = Number(invoice.documentNumber) || 1;
+      const isRetail = RETAIL_TYPES.includes(invoice.invoiceType || '');
 
       let resolvedId: any =
         invoice.id != null ? invoice.id : this.currentDraftId() || null;
@@ -1443,8 +1501,10 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
           (result.mark ? `https://mydataapidev.aade.gr/TimologioQR/QRInfo?q=${result.mark}` : '');
 
         const formRaw = this.invoiceForm.getRawValue();
-        const safeCustomerAfm = invoice.customerAfm || formRaw.customer?.afm || '';
-        const safeCustomerName = invoice.customerName || formRaw.customer?.legalName || '';
+        const safeCustomerAfm = isRetail ? '' : invoice.customerAfm || formRaw.customer?.afm || '';
+        const safeCustomerName = isRetail
+          ? 'Πελάτης Λιανικής'
+          : invoice.customerName || formRaw.customer?.legalName || '';
 
         const existingRecord = await this.db.invoices.get(resolvedId);
 
@@ -1504,6 +1564,9 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
           issueDate: finalizedInvoice.issueDate,
           qrUrl: officialQr,
           invoiceType: finalizedInvoice.invoiceType,
+          transmissionChannel:
+            (result as any).transmissionChannel ||
+            (result.providerSignature ? 'PROVIDER_YPAHES' : 'DIRECT_MYDATA'),
         });
       } else {
         await this.db.invoices.update(resolvedId, {
@@ -1553,6 +1616,7 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
     this.invoiceForm.get('movement.addressTo')?.reset();
     this.invoiceForm.get('movement.vehicleNumber')?.reset();
     this.invoiceForm.get('movement.correlatedMark')?.reset();
+    this.invoiceForm.get('movement.isDeliveryNote')?.setValue(false, { emitEvent: false });
     this.invoiceForm.get('correlatedMark')?.reset();
 
     if (tenantId) {
@@ -1573,15 +1637,17 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
     issueDate: string;
     qrUrl?: string;
     invoiceType: string;
+    transmissionChannel?: string;
   } | null>(null);
 
   private syncLines(): void {
     const isDeltio = this.isPureDispatch;
     const docType = String(this.currentDocType || '1.1').trim();
 
-    const isRetailGoods = docType === '11.1';
+    const isRetailGoods = docType === '11.1' || docType === '11.4';
     const isRetailServices = docType === '11.2';
     const isWholesaleServices = docType === '2.1';
+    const isEu = docType === '1.2';
 
     if (isDeltio) {
       for (let i = 0; i < this.linesArray.length; i++) {
@@ -1613,7 +1679,7 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
         }
       }
 
-      const vatCat = (Number(r.vatRateCategory) || (isDeltio ? 8 : 1)) as VatRateCategory;
+      const vatCat = (isEu ? 7 : Number(r.vatRateCategory) || (isDeltio ? 8 : 1)) as VatRateCategory;
       let vatPct = 24;
       if (vatCat === 2) vatPct = 13;
       else if (vatCat === 3) vatPct = 6;
@@ -1628,7 +1694,10 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
       let defaultClassificationCategory = 'category1_1';
       let defaultClassificationType = 'E3_561_001';
 
-      if (isRetailGoods) {
+      if (isEu) {
+        defaultClassificationCategory = 'category1_2';
+        defaultClassificationType = 'E3_561_005';
+      } else if (isRetailGoods) {
         defaultClassificationCategory = 'category1_1';
         defaultClassificationType = 'E3_561_003';
       } else if (isRetailServices) {
@@ -1651,6 +1720,7 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
         discountPercentage: discount,
         netValue: netVal,
         vatRateCategory: vatCat,
+        vatExemptionCategory: vatCat === 7 ? (isEu ? 14 : 1) : undefined,
         vatPercentage: vatPct,
         vatAmount: vatAmt,
         totalValue: totVal,
@@ -1688,10 +1758,12 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
     const totalGross = currentLines.reduce((acc, item) => acc + (item.totalValue || 0), 0);
 
     const formRaw = this.invoiceForm.getRawValue();
+    const docType = formRaw.invoiceType || '1.1';
+    const isMovementOnly = PURE_DISPATCH_TYPES.includes(docType);
+    const isRetail = RETAIL_TYPES.includes(docType);
 
-    const isMovementOnly = ['9.1', '9.2', '9.3'].includes(formRaw.invoiceType || '');
     if (!isMovementOnly && totalGross <= 0) {
-      alert('Τα εμπορικά παραστατικά (1.1, 1.2, 2.1, 11.1, 11.2) δεν μπορούν να εκδοθούν με μηδενική αξία (0.00 €).');
+      alert('Τα εμπορικά παραστατικά δεν μπορούν να εκδοθούν με μηδενική αξία (0.00 €).');
       return;
     }
 
@@ -1699,18 +1771,23 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
       formRaw.correlatedMark || formRaw.movement?.correlatedMark || ''
     ).trim();
 
+    if (['5.1', '10.1', '11.4'].includes(docType) && !mergedCorrelatedMark) {
+      alert(`Ο τύπος ${docType} απαιτεί υποχρεωτικά το Σχετιζόμενο MARK του αρχικού παραστατικού.`);
+      return;
+    }
+
     const invoiceRecord: LocalInvoiceRecord = {
       id: this.currentDraftId() || crypto.randomUUID(),
       tenantId: this.auth.currentTenantId() || 'tenant_minimarket',
       series: formRaw.series || 'DEV',
       documentNumber: Number(formRaw.documentNumber) || 1,
       issueDate: formRaw.issueDate || new Date().toISOString().split('T')[0],
-      invoiceType: formRaw.invoiceType || '9.3',
-      customerAfm: formRaw.customer?.afm || '',
-      customerName: formRaw.customer?.legalName || '',
-      totalNet: Number(totalNet.toFixed(2)),
-      totalVat: Number(totalVat.toFixed(2)),
-      totalGross: Number(totalGross.toFixed(2)),
+      invoiceType: docType,
+      customerAfm: isRetail ? '' : formRaw.customer?.afm || '',
+      customerName: isRetail ? 'Πελάτης Λιανικής' : formRaw.customer?.legalName || '',
+      totalNet: isMovementOnly ? 0 : Number(totalNet.toFixed(2)),
+      totalVat: isMovementOnly ? 0 : Number(totalVat.toFixed(2)),
+      totalGross: isMovementOnly ? 0 : Number(totalGross.toFixed(2)),
       transmissionStatus: 'DRAFT',
       payloadJson: JSON.stringify({
         ...formRaw,
@@ -1728,22 +1805,16 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
   public onMovePurposeChange(event: Event): void {
     const selectElem = event.target as HTMLSelectElement;
     const purpose = Number(selectElem.value);
-
-    // Keep series & documentNumber untouched when changing movePurpose
     this.invoiceForm.get('movement.movePurpose')?.setValue(purpose, { emitEvent: false });
-
-    const isReturn = purpose === 4 || purpose === 6;
-    if (!isReturn) {
-      this.invoiceForm.get('movement.correlatedMark')?.setValue('', { emitEvent: false });
-    }
   }
 
   private updateCustomerValidation(type: string | null | undefined): void {
     const afmCtrl = this.invoiceForm.get('customer.afm');
     const nameCtrl = this.invoiceForm.get('customer.legalName');
+    const docType = String(type || '');
 
-    const isRetail = type === '11.1' || type === '11.2';
-    const isPureMovement = type === '9.1' || type === '9.2' || type === '9.3';
+    const isRetail = RETAIL_TYPES.includes(docType);
+    const isPureMovement = PURE_DISPATCH_TYPES.includes(docType);
 
     if (isRetail || isPureMovement) {
       afmCtrl?.clearValidators();
@@ -1831,6 +1902,30 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
         );
         break;
 
+      case '10.1':
+      case '10.2':
+        this.invoiceForm.patchValue(
+          {
+            series: 'ΔΠΠ',
+            movement: {
+              movePurpose: 5,
+              dispatchDateTime: nowIsoDatePrefix,
+            },
+          },
+          { emitEvent: false }
+        );
+        break;
+
+      case '5.1':
+      case '5.2':
+        this.invoiceForm.patchValue(
+          {
+            series: 'ΠΤ',
+          },
+          { emitEvent: false }
+        );
+        break;
+
       case '11.1':
         this.invoiceForm.patchValue(
           {
@@ -1849,6 +1944,20 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
         this.invoiceForm.patchValue(
           {
             series: 'ΑΠΥ',
+            customer: {
+              afm: '',
+              legalName: 'Πελάτης Λιανικής',
+              country: 'GR',
+            },
+          },
+          { emitEvent: false }
+        );
+        break;
+
+      case '11.4':
+        this.invoiceForm.patchValue(
+          {
+            series: 'ΠΣΛ',
             customer: {
               afm: '',
               legalName: 'Πελάτης Λιανικής',
