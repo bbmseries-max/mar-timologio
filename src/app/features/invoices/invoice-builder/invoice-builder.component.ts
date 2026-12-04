@@ -907,7 +907,7 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
         measurementUnit: [Number(item.measurementUnit || 1), Validators.required],
         discountPercentage: [discount],
         netValue: [{ value: netValue, disabled: true }],
-        vatRateCategory: [String(vatCat) as any],
+        vatRateCategory: [Number(vatCat)], // <-- Number (1, 2, 3, 7) to match [ngValue]="1"
         vatAmount: [{ value: vatAmount, disabled: true }],
         totalValue: [{ value: totalValue, disabled: true }],
       });
