@@ -4,6 +4,7 @@ import {
   signal,
   untracked,
   ViewChild,
+  ChangeDetectorRef,
   computed,
   inject,
   effect,
@@ -99,6 +100,7 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
   private handoverConsumed = false;
   public handoverReceived = false;
   readonly currentEnvironment = this.myData.currentEnvironment;
+  private readonly cdr = inject(ChangeDetectorRef);
 
   public get isMovementDocument(): boolean {
     const type = this.currentDocType;
@@ -254,61 +256,7 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
     return ctrl.invalid && (ctrl.touched || len >= 9);
   }
 
-  constructor() {
-    effect(() => {
-      const handover = this.tenantIntegration.pendingHandover();
-      if (!handover) return;
-
-      untracked(() => {
-        const docType = handover.documentType || '1.1';
-
-        this.invoiceForm.patchValue({
-          invoiceType: docType,
-          series: docType === '9.3' ? 'ΔΑ' : this.invoiceForm.get('series')?.value || 'A',
-        });
-
-        if (PURE_DISPATCH_TYPES.includes(docType)) {
-          const m: any = handover.movement || {};
-          this.invoiceForm.get('movement')?.patchValue({
-            isDeliveryNote: Boolean(m.isDeliveryNote),
-            vehicleNumber: m.vehicleNumber ?? null,
-            movePurpose: m.movePurpose ?? 1,
-            correlatedMark: m.correlatedMark ?? null,
-            dispatchDateTime: m.dispatchDateTime ?? new Date().toISOString().substring(0, 16),
-            addressFrom: {
-              street: m.addressFrom?.street ?? null,
-              number: m.addressFrom?.number ?? null,
-              postalCode: m.addressFrom?.postalCode ?? null,
-              city: m.addressFrom?.city ?? null,
-            },
-            addressTo: {
-              street: m.addressTo?.street ?? null,
-              number: m.addressTo?.number ?? null,
-              postalCode: m.addressTo?.postalCode ?? null,
-              city: m.addressTo?.city ?? null,
-            },
-          });
-        }
-
-        if (handover.customer || handover.supplier) {
-          const party = handover.customer || handover.supplier;
-          this.invoiceForm.controls.customer.patchValue({
-            afm: party.afm ?? '',
-            legalName: party.legalName ?? party.name ?? '',
-            doy: party.doy ?? '',
-            email: party.email ?? '',
-            street: party.address?.street ?? '',
-            number: party.address?.number ?? '',
-            postalCode: party.address?.postalCode ?? '',
-            city: party.address?.city ?? '',
-          });
-        }
-
-        this.loadLinesFromHandover(handover.items || []);
-        this.tenantIntegration.clearPending();
-      });
-    });
-  }
+  constructor() {}
 
   public openContractModal(): void {
     const cust = this.invoiceForm.get('customer')?.value;
@@ -358,49 +306,21 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
 
   async ngOnInit(): Promise<void> {
     const currentAfm = this.auth.currentTenantAfm();
-    this.cartBridge.checkUrlPayload();
-
-    this.cartBridge.cart$.pipe(takeUntil(this.destroy$)).subscribe((handover) => {
-      if (!handover) return;
-      const key = String(
-        (handover as any).messageId ||
-          (handover as any).correlationId ||
-          JSON.stringify((handover as any).items || (handover as any).lines || '')
-      );
-      if (this.lastConsumedHandoverKey === key) return;
-      this.lastConsumedHandoverKey = key;
-
-      this.applyIncomingHandover(handover);
-      this.cartBridge.clear();
-      if (typeof (this.tenantIntegration as any).clearPending === 'function') {
-        (this.tenantIntegration as any).clearPending();
-      }
-    });
-
-    const pending = this.tenantIntegration.pendingHandover();
-    if (pending) {
-      const key = String(
-        (pending as any).messageId ||
-          (pending as any).correlationId ||
-          JSON.stringify((pending as any).items || (pending as any).lines || '')
-      );
-      if (this.lastConsumedHandoverKey !== key) {
-        this.lastConsumedHandoverKey = key;
-        this.applyIncomingHandover(pending);
-        this.tenantIntegration.clearPending();
-      }
-    }
-
     if (!currentAfm) {
       alert('Παρακαλώ καταχωρήστε πρώτα τα φορολογικά στοιχεία της επιχείρησής σας (Α.Φ.Μ., Διεύθυνση, myDATA) στις Ρυθμίσεις.');
       this.router.navigate(['/settings']);
       return;
     }
 
+    // 1. Parse URL ?handover= into CartBridgeService / TenantIntegrationService
+    this.cartBridge.checkUrlPayload();
+
+    // 2. Subscribe to linesArray changes BEFORE applying any handover or draft
     this.linesArray.valueChanges.pipe(takeUntil(this.destroy$)).subscribe(() => {
       this.syncLines();
     });
 
+    // 3. Load tenant default series & notes
     const currentTenantId = this.auth.currentTenantId();
     let tenantDefaultSeries = 'Α';
 
@@ -422,11 +342,35 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
     const queryDocType = this.route.snapshot.queryParamMap.get('type');
     let isRestoredDraft = false;
 
-    if (this.tenantIntegration.pendingHandover() && !this.handoverConsumed) {
+    // 4. Single unified initialization branch (Handover -> Draft -> Query DocType -> Default Seed)
+    const pendingHandover = this.tenantIntegration.pendingHandover();
+
+    if (pendingHandover && !this.handoverConsumed) {
       this.handoverConsumed = true;
-      const handover = this.tenantIntegration.pendingHandover()!;
-      this.applyIncomingHandover(handover);
+      const key = String(
+        (pendingHandover as any).messageId ||
+          (pendingHandover as any).correlationId ||
+          JSON.stringify((pendingHandover as any).items || (pendingHandover as any).lines || '')
+      );
+      this.lastConsumedHandoverKey = key;
+
+      this.invoiceForm.patchValue({ series: tenantDefaultSeries }, { emitEvent: false });
+      this.applyIncomingHandover(pendingHandover);
+
+      const docType = this.invoiceForm.get('invoiceType')?.value ?? '';
+      if (docType === '9.3' || docType === '10.1') {
+        await this.handleInvoiceTypeDefaults(docType);
+      }
+
+      if ((pendingHandover as any).movePurpose) {
+        this.invoiceForm.get('movement.movePurpose')?.setValue(
+          Number((pendingHandover as any).movePurpose),
+          { emitEvent: false }
+        );
+      }
+
       this.tenantIntegration.clearPending();
+      this.cartBridge.clear();
     } else if (targetDraftId) {
       let draft = await this.db.getInvoiceById(targetDraftId);
       if (!draft && !isNaN(Number(targetDraftId))) {
@@ -442,12 +386,49 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
         this.applyDefaultSeriesAndSeed(tenantDefaultSeries);
       }
     } else if (queryDocType) {
-      this.invoiceForm.patchValue({ invoiceType: queryDocType }, { emitEvent: false });
+      this.invoiceForm.patchValue({ series: tenantDefaultSeries, invoiceType: queryDocType }, { emitEvent: false });
       await this.handleInvoiceTypeDefaults(queryDocType);
     } else {
       this.applyDefaultSeriesAndSeed(tenantDefaultSeries);
     }
 
+    // 5. Listen for live BroadcastChannel / postMessage handovers arriving AFTER initial load
+    this.cartBridge.cart$.pipe(takeUntil(this.destroy$)).subscribe(async (handover) => {
+      if (!handover) return;
+      const key = String(
+        (handover as any).messageId ||
+          (handover as any).correlationId ||
+          JSON.stringify((handover as any).items || (handover as any).lines || '')
+      );
+      if (this.lastConsumedHandoverKey === key) return;
+      this.lastConsumedHandoverKey = key;
+      this.handoverConsumed = true;
+
+      this.applyIncomingHandover(handover);
+      const docType = this.invoiceForm.get('invoiceType')?.value ?? '';
+      await this.handleInvoiceTypeDefaults(docType);
+
+      if ((handover as any).movePurpose) {
+        this.invoiceForm.get('movement.movePurpose')?.setValue(
+          Number((handover as any).movePurpose),
+          { emitEvent: false }
+        );
+      }
+
+      this.updateMovementDocState(docType);
+      this.updateCustomerValidation(docType);
+      if (this.isMovementDocument) {
+        await this.populateIssuerLoadingAddress();
+      }
+      await this.updateNextDocumentNumber();
+
+      this.cartBridge.clear();
+      if (typeof (this.tenantIntegration as any).clearPending === 'function') {
+        (this.tenantIntegration as any).clearPending();
+      }
+    });
+
+    // 6. Sync movement/customer validation & document numbering for initial state
     const activeType: string = this.invoiceForm.get('invoiceType')?.value ?? '';
     this.updateMovementDocState(activeType);
     this.updateCustomerValidation(activeType);
@@ -459,6 +440,7 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
       await this.updateNextDocumentNumber();
     }
 
+    // 7. Reactive form listeners
     this.invoiceForm
       .get('series')
       ?.valueChanges.pipe(takeUntil(this.destroy$))
@@ -779,91 +761,179 @@ export class InvoiceBuilderComponent implements OnInit, OnDestroy {
   public loadLinesFromHandover(items: any[]): void {
     if (!items || !items.length) return;
 
+    const isDeltio = this.isPureDispatch;
     this.linesArray.clear();
 
     for (const item of items) {
-      const qty = Number(item.quantity || 1);
-      const unitPrice = Number(item.price || item.unitPrice || 0);
-      const vatRate = Number(item.vatRate ?? item.vatPercentage ?? 24);
-      const netValue = +(qty * unitPrice).toFixed(2);
-      const vatAmount = +(netValue * (vatRate / 100)).toFixed(2);
-      const totalValue = +(netValue + vatAmount).toFixed(2);
+      const qty = Number(item.quantity ?? 1) || 1;
+      const vatRate = isDeltio ? 0 : Number(item.vatRate ?? item.vatPercentage ?? 24);
+
+      let unitPrice = 0;
+      if (!isDeltio) {
+        if (item.netUnitPrice !== undefined && Number(item.netUnitPrice) > 0) {
+          unitPrice = Number(item.netUnitPrice);
+        } else if (item.unitPrice !== undefined && !item.priceIncludesVat && Number(item.unitPrice) > 0) {
+          unitPrice = Number(item.unitPrice);
+        } else {
+          const gross = Number(item.grossUnitPrice ?? item.price ?? item.unitPrice ?? 0);
+          unitPrice = Number((gross / (1 + vatRate / 100)).toFixed(2));
+        }
+      }
+
+      const discount = isDeltio ? 0 : Number(item.discountPercentage ?? item.discount ?? 0);
+      const netValue = isDeltio ? 0 : +(qty * unitPrice * (1 - discount / 100)).toFixed(2);
+      const vatAmount = isDeltio ? 0 : +(netValue * (vatRate / 100)).toFixed(2);
+      const totalValue = isDeltio ? 0 : +(netValue + vatAmount).toFixed(2);
 
       let vatCat = 1;
-      if (vatRate === 13) vatCat = 2;
+      if (isDeltio) vatCat = 8;
+      else if (vatRate === 13) vatCat = 2;
       else if (vatRate === 6) vatCat = 3;
       else if (vatRate === 0) vatCat = 7;
 
       const lineGroup = this.fb.group({
         description: [item.description || item.name || 'Εμπόρευμα', Validators.required],
         quantity: [qty, [Validators.required, Validators.min(0.01)]],
-        measurementUnit: [item.measurementUnit || 1, Validators.required],
-        unitPrice: [this.isPureDispatch ? 0 : unitPrice, [Validators.required, Validators.min(0)]],
-        discountPercentage: [0],
-        netValue: [{ value: this.isPureDispatch ? 0 : netValue, disabled: true }],
-        vatRateCategory: [this.isPureDispatch ? 8 : vatCat],
-        vatAmount: [{ value: this.isPureDispatch ? 0 : vatAmount, disabled: true }],
-        totalValue: [{ value: this.isPureDispatch ? 0 : totalValue, disabled: true }],
+        measurementUnit: [Number(item.measurementUnit || 1), Validators.required],
+        unitPrice: [unitPrice, [Validators.required, Validators.min(0)]],
+        discountPercentage: [discount],
+        netValue: [{ value: netValue, disabled: true }],
+        vatRateCategory: [String(vatCat) as any],
+        vatAmount: [{ value: vatAmount, disabled: true }],
+        totalValue: [{ value: totalValue, disabled: true }],
       });
 
       this.linesArray.push(lineGroup);
     }
 
     this.syncLines();
+    this.cdr.markForCheck();
   }
 
-  private applyIncomingHandover(data: ExternalDocumentHandover): void {
+  private applyIncomingHandover(data: any): void {
     if (!data || !data.items || data.items.length === 0) return;
     this.handoverConsumed = true;
 
-    this.setSupplierReturnPreset();
+    const docType = String(data.invoiceType || (data.supplier ? '9.3' : '1.1'));
+    const isMovementOnly = docType === '9.3' || docType === '10.1';
+    const movePurpose = Number(data.movePurpose ?? (data.supplier ? 5 : 1));
 
-    const s = data.supplier;
+    // 1. Update invoiceType FIRST so isPureDispatch / currentDocType reflects '1.1' vs '9.3'/'10.1'
+    if (docType === '9.3' && movePurpose === 5) {
+      this.setSupplierReturnPreset();
+    } else {
+      this.invoiceForm.get('invoiceType')?.setValue(docType, { emitEvent: true });
+      if (isMovementOnly) {
+        this.invoiceForm.get('movement.movePurpose')?.setValue(movePurpose, { emitEvent: false });
+      }
+    }
+
+    // 2. Patch Counterparty (supports both POS `data.customer` and legacy `data.supplier`)
+    const party = data.customer || data.supplier;
     const t = data.transport;
+    const street = party?.street || party?.address?.street || '';
+    const streetNum = party?.number || party?.address?.number || '';
+    const postalCode = party?.postalCode || party?.address?.postalCode || '';
+    const city = party?.city || party?.address?.city || '';
 
     this.invoiceForm.patchValue(
       {
         customer: {
-          afm: s?.afm || '',
-          legalName: s?.legalName || '',
-          doy: s?.doy || '',
-          street: s?.address?.street || '',
-          number: s?.address?.number || '',
-          postalCode: s?.address?.postalCode || '',
-          city: s?.address?.city || '',
+          afm: party?.afm || '',
+          legalName: party?.legalName || party?.name || '',
+          doy: party?.doy || '',
+          country: party?.country || 'GR',
+          email: party?.email || '',
+          street,
+          number: streetNum,
+          postalCode,
+          city,
         },
         movement: {
           vehicleNumber: t?.vehiclePlate || t?.vehicleNumber || '',
           addressTo: {
-            street: s?.address?.street || '',
-            number: s?.address?.number || '',
-            postalCode: s?.address?.postalCode || '',
-            city: s?.address?.city || '',
+            street,
+            number: streetNum,
+            postalCode,
+            city,
           },
         },
       },
       { emitEvent: false }
     );
 
-    this.linesArray.clear();
-
-    for (const item of data.items) {
-      this.linesArray.push(
-        this.fb.group({
-          description: [item.description, Validators.required],
-          quantity: [item.quantity, [Validators.required, Validators.min(0.01)]],
-          unitPrice: [0, [Validators.required, Validators.min(0)]],
-          discountPercentage: [0],
-          netValue: [{ value: 0, disabled: true }],
-          vatRateCategory: [8],
-          vatAmount: [{ value: 0, disabled: true }],
-          totalValue: [{ value: 0, disabled: true }],
-        })
-      );
+    // 3. Clear & Populate Lines cleanly
+    while (this.linesArray.length > 0) {
+      this.linesArray.removeAt(0, { emitEvent: false });
     }
 
+    data.items.forEach((item: any) => {
+      const qty = Number(item.quantity ?? 1) || 1;
+      const vatRate = isMovementOnly
+        ? 0
+        : Number(item.vatRate ?? item.vatPercentage ?? 24);
+
+      let netUnit = 0;
+      if (!isMovementOnly) {
+        if (item.netUnitPrice !== undefined && Number(item.netUnitPrice) > 0) {
+          netUnit = Number(item.netUnitPrice);
+        } else if (item.unitPrice !== undefined && !item.priceIncludesVat && Number(item.unitPrice) > 0) {
+          netUnit = Number(item.unitPrice);
+        } else {
+          const gross = Number(item.grossUnitPrice ?? item.price ?? item.unitPrice ?? 0);
+          netUnit = Number((gross / (1 + vatRate / 100)).toFixed(2));
+        }
+      }
+
+      const discount = isMovementOnly
+        ? 0
+        : Number(item.discountPercentage ?? item.discount ?? 0);
+
+      const vatCat = this.mapVatRateToCategory(vatRate, isMovementOnly);
+      const netValue = isMovementOnly
+        ? 0
+        : +(qty * netUnit * (1 - discount / 100)).toFixed(2);
+      const vatAmount = isMovementOnly
+        ? 0
+        : +(netValue * (vatRate / 100)).toFixed(2);
+      const totalValue = isMovementOnly
+        ? 0
+        : +(netValue + vatAmount).toFixed(2);
+
+      const row = this.fb.group({
+        description: [item.description || item.name || 'Εμπόρευμα', Validators.required],
+        quantity: [qty, [Validators.required, Validators.min(0.01)]],
+        unitPrice: [netUnit, [Validators.required, Validators.min(0)]],
+        measurementUnit: [Number(item.measurementUnit || 1), Validators.required],
+        discountPercentage: [discount],
+        netValue: [{ value: netValue, disabled: true }],
+        vatRateCategory: [String(vatCat) as any],
+        vatAmount: [{ value: vatAmount, disabled: true }],
+        totalValue: [{ value: totalValue, disabled: true }],
+      });
+
+      this.linesArray.push(row, { emitEvent: false });
+    });
+
     this.syncLines();
-    this.autoSaveStatus.set(`Εισήχθησαν ${data.items.length} είδη επιστροφής!`);
+
+    const statusLabel =
+      docType === '1.1'
+        ? `Εισήχθησαν ${data.items.length} είδη προς τιμολόγηση (1.1)!`
+        : docType === '10.1'
+        ? `Εισήχθησαν ${data.items.length} είδη παραλαβής (10.1)!`
+        : `Εισήχθησαν ${data.items.length} είδη διακίνησης (9.3)!`;
+
+    this.autoSaveStatus.set(statusLabel);
+  }
+
+  private mapVatRateToCategory(vatRate: number, isMovementOnly: boolean): number {
+    if (isMovementOnly) return 8; // Χωρίς ΦΠΑ (Δελτίο Αποστολής / Παραλαβής)
+    if (vatRate === 24) return 1;
+    if (vatRate === 13) return 2;
+    if (vatRate === 6) return 3;
+    if (vatRate === 0) return 7;
+    return 1;
   }
 
   public setSupplierReturnPreset(): void {
